@@ -1,0 +1,9 @@
+# Keep LF in the repository regardless of the OS that commits a file.
+# Without this, Windows Git rewrites every file to CRLF and the first diff is noise.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff binary
+*.woff2 binary

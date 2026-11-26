@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Build / cache output
+dist/
+*.tsbuildinfo
+
+# Editor / OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs and local scratch
+*.log
+npm-debug.log*
+pnpm-debug.log*
+*.local
+.tmp/
+
+# Screenshots you do not want to publish raw
+docs/images/*.psd

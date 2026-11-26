@@ -1,0 +1,53 @@
+{
+  "name": "dsh-global-search",
+  "version": "0.1.1",
+  "type": "module",
+  "description": "Global search for DeepSeek Harness — sessions (CJK-aware), workspace files, resources, and config items. 全局搜索：会话 / 文件 / 资源 / 配置项。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "global-search",
+    "search",
+    "cjk"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Zeroux789/dsh-global-search.git"
+  },
+  "homepage": "https://github.com/Zeroux789/dsh-global-search#readme",
+  "bugs": {
+    "url": "https://github.com/Zeroux789/dsh-global-search/issues"
+  },
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./client": "./lib/client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg"
+  },
+  "files": [
+    "lib",
+    "assets",
+    "locale",
+    "docs",
+    "cordis.patch.yml",
+    "README.md",
+    "README.en.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "icon": "assets/icon.svg"
+}

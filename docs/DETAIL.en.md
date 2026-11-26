@@ -1,0 +1,107 @@
+# Global search
+
+A sidebar entry that opens the search page in the main area.
+
+> `Ctrl/Cmd + K` is the harness' own workspace-search shortcut; this plugin does **not** bind it and ships no shortcut window.
+
+## What it searches
+
+| Group | Content | Source |
+|---|---|---|
+| Sessions | User and assistant text, tool calls and tool results from every session, **archived sessions included** | Official `ctx.sessionQuery` read APIs feeding a plugin-owned derived index |
+| Files | File names and file contents inside every registered workspace (files ≤ 384 KB; dependency and build directories skipped) | Direct workspace scan |
+| Resources | Memories (frontmatter plus body), skills (name/description/source), scheduled tasks (title/prompt/schedule), workspaces (name/path), and **plugins** (name, description, README text) | `DSH_HOME/memory/**/*.md` + `ctx.skills` / `ctx.schedule` / `ctx.workspaceRegistry` / `ctx.configEditor` |
+| Config | (1) Plugin config keys and their current values; (2) each Client settings page's title and description; (3) the option text inside those pages, with the English counterpart | `ctx.configEditor` plus the `ctx.locale.register` dictionaries compiled into Client bundles |
+
+A plugin row is split by *what matched*: its identity and docs land in Resources, its config keys and values land in Config.
+
+## Why the shipped FTS5 index is not used
+
+`@deepseek-ai/dsh-session-query-sqlite` tokenizes with FTS5 `unicode61`, which folds a whole run of CJK ideographs into ONE token. `全局搜索会话内容` is therefore a single indexed term and a query for `会话` never matches; the package documents token matching, not substring matching.
+
+This plugin uses only the official read APIs (`listSessions`, `filterEvents`, `readTitleSnapshots`) and matches the extracted documents as literals, so Chinese queries work. The shipped `session-query-sqlite` row stays at `openAt: never` and is left untouched.
+
+## Where the settings page text comes from
+
+Settings pages are rendered by Client plugins and have no Host-side enumeration API; the shipped Client packages also keep only manifest metadata in `locale/*.json`, while the real UI dictionary is compiled into `lib/client.js` and registered at runtime through `ctx.locale.register(NS, { zh, en, … })`.
+
+The plugin therefore:
+
+1. walks the local `node_modules` roots (the profile's and the installation's), finds packages declaring `dsh.client`, and keeps the bundles that register a `settings.*` slot;
+2. slices the `zh` / `en` dictionary object literals out of the bundle and pairs them by key, using Chinese as the title and English as the counterpart.
+
+Packages that contribute one row to the General page ship a dictionary dominated by notices, so only option-shaped labels (≤ 20 characters, no sentence punctuation) are kept; packages that own a whole settings page keep their full text.
+
+This happens in the background right after the plugin loads (about 1–2 s) and is not cached.
+
+**Limitation**: opening a config hit shows package / namespace / key / both languages inside the panel; it does not navigate to that page, because the Client exposes no settings navigation API.
+
+## Using it
+
+- **Top-left global icon list** (the row that holds Plugins and Scheduled tasks): the icon opens the search page in the main area. The page header carries the title on the left and a **Back** button on the right (back to the Conversation; inside a detail view it returns to the results). The `×` inside the search field only clears the keywords.
+- Re-entering the page keeps the last keywords, tab, results, and scroll position; only an explicit clear or `Esc` drops them.
+
+> A sidebar global-icon button always runs `selectPanel(its id)`, so every icon **must** register a `main` panel or `selectPanel` throws. That part is a host rule.
+
+### Opening a session
+
+Choosing a session calls `uiWorkspace.openSession(sessionId)` (`SessionTarget` accepts a bare session id), returns the main area to the Conversation, and scrolls to the match. An archived session is unarchived first. When opening fails, the panel shows the concrete error instead of doing nothing.
+
+### Resources
+
+Four kinds of DSH-local object: the things you know exist but cannot quite name.
+
+| Kind | Source | Opening it |
+|---|---|---|
+| Memory | `DSH_HOME/memory/<scope>/*.md`, frontmatter name/description/type plus the body | Detail inside the panel |
+| Skill | `ctx.skills.list()`, across dsh / claude / codex providers | Detail inside the panel (source, provider, path) |
+| Scheduled task | `ctx.schedule.catalog()`: title, prompt, schedule, status | Switches to the Scheduled tasks panel |
+| Workspace | `ctx.workspaceRegistry.list()` | Calls `openWorkspace` and switches to it |
+| Plugin | The plugin row's title, description, and README | Jumps to the plugin page when `pluginNavigation` exists, otherwise a detail view |
+
+The resource catalog is built once at startup and **expires every 30 seconds**: memories are written by other Sessions while this plugin runs, so without a TTL new ones would never appear. `/sync` forces a rebuild immediately.
+
+### Filters
+
+Above the results: the group segments (**All / Sessions / Files / Resources / Config**, with counts). Below them:
+
+| Control | Options | Effect |
+|---|---|---|
+| Workspace: (all / one) | All workspaces or one | Keeps only Sessions and files under that workspace (by session `cwd` prefix) |
+| Time: (all / preset / range) | Any time / Today / 7 / 30 / 180 days, plus a month calendar for a range | Sessions filter by the matched event's time, files by modification time |
+| Archived: (all / active / archived) | Three states | Filters by the workspace-scoped archive set; shown on the All and Sessions tabs |
+| More filters | Hit location (any / mine / assistant / tool), file type (any / code / docs / config) | Event type and file extension buckets |
+
+Button labels always read `Label: value`, e.g. `Workspace: All`, `Time: Today`, `Time: Nov 20 – Nov 25`. Picking a range takes **two clicks** (start, then end); while only the start is set, hovering previews the span. The range fill never overrides the text colour, so the day numbers stay legible in both themes.
+
+Filters only narrow Sessions and files, therefore the filter row is hidden entirely on the Resources and Config tabs, and on All a single active filter leaves only the Sessions and files cards. On the Sessions tab the results are split into one card per workspace.
+
+### Interaction
+
+- Type to search (220 ms debounce); `↑` `↓` to move, `Enter` to open, `Tab` to cycle All / Sessions / Files / Resources / Config, `Esc` to close.
+- The **Clear** button appears in the field only when there is text and only clears the keywords; leaving the page uses the header's **Back**.
+- The search page fills the main area on its own, so the sidebar and every other control stay usable.
+- An empty query shows recent searches (12 entries in local storage, each removable, or clear all).
+- Re-entering the page restores the last keywords, tab, results, and scroll position; only an explicit clear or `Esc` drops them.
+
+### After opening a session
+
+Choosing a session result opens it and raises a find bar at the top-right:
+
+- every match in the page is highlighted through the CSS Custom Highlight API (the chat DOM is never modified); the current match is painted solid amber with near-black text and scrolled into view, so it stays legible in both themes;
+- the bar shows the keywords and `current/total`; `↑` `↓` step through matches and `×` clears the highlight;
+- an archived session is unarchived first;
+- chat content loads incrementally: when the match is in an earlier, not-yet-rendered message, the bar asks you to scroll up, then press next again.
+
+## Index and cache
+
+The first launch builds the session index in the background (the panel footer shows progress) and writes it to `DSH_HOME/cache/dsh-global-search/`. Later launches read the cache and rebuild only changed sessions: persisted sessions are keyed by their `sessionPersistence` revision, live sessions refresh periodically.
+
+The index is derived data: deleting the cache directory is safe and regenerates it.
+
+## Known limitations
+
+- The index lives in Host memory and truncates document text per event type (messages 4000 characters, tool results 900), so only the head of a huge tool output is searchable.
+- File content search has a 1.6 s soft deadline and a depth cap; very large trees may be truncated (the panel says so).
+- A config hit shows its detail inside the page; it does not navigate the Settings page for you.
+- The HTTP routes accept loopback callers only and require the plugin's own marker header.
