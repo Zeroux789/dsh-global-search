@@ -45,6 +45,17 @@ test('title outranks body, respects filters and archived status', () => {
   assert.equal(idx.event('title', -1).around[0].text, '其他内容')
 })
 
+test('restore and re-archive are reflected in searches and file references before the next index sync', () => {
+  const registry = { archivedSessionIds: ['demo'] }
+  const idx = new SessionIndex({ workspaceRegistry: registry })
+  idx.sessions.set('demo', { id: 'demo', header: {}, docs: [{ seq: 1, type: 'user/message', text: 'a.txt' }] })
+  for (const archived of [true, false, true]) {
+    registry.archivedSessionIds = archived ? ['demo'] : []
+    assert.equal(idx.search('a.txt').sessions[0].archived, archived)
+    assert.equal(idx.sessionsMentioning('a.txt')[0].archived, archived)
+  }
+})
+
 test('rename with unchanged message revision, including beyond the first batch', async () => {
   const ids = Array.from({ length: 205 }, (_, i) => String(i))
   const idx = new SessionIndex({
@@ -137,6 +148,9 @@ test('host serves every match once across pages and expires old result sets', as
   const page = await call('detail', matchRequest)
   assert.deepEqual(page.totals, { chat: 43, other: 1 })
   assert.equal(page.items.length, 40)
+  assert.equal(page.items[0].context, undefined)
+  const preview = await call('detail', { ...matchRequest, token: page.token, includeContext: true })
+  assert.ok(preview.items[0].context.text.length > page.items[0].text.length)
   const last = await call('detail', { ...matchRequest, page: 1, token: page.token })
   assert.equal(last.token, page.token)
   assert.deepEqual(last.items.map(row => row.number), [41, 42, 43])

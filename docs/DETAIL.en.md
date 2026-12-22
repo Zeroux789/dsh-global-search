@@ -40,16 +40,18 @@ This happens in the background right after the plugin loads (about 1–2 s) and 
 
 - Search includes session titles. Space-separated terms must appear together in one searchable field or file body. Exact phrases get priority.
 - Each group starts with up to 12 items. Select a group and use Load more for up to 40 further matches at a time. After three minutes or a new search, loading more refreshes the results.
-- Archived sessions open in preview. Restore and open changes their status. Common secret fields are masked in plugin configuration. File contents and chat messages may still contain sensitive text.
+- Archived sessions open in a read-only preview. Only **Restore and jump** or **Restore and open** changes their archive status. Common secret fields are masked in plugin configuration. File contents and chat messages may still contain sensitive text.
 
-- **Top-left global icon list** (the row that holds Plugins and Scheduled tasks): the icon opens the search page in the main area. The page header carries the title on the left and a **Back** button on the right (back to the Conversation; inside a detail view it returns to the results). The `×` inside the search field only clears the keywords.
+- **Top-left global icon list** (the row that holds Plugins and Scheduled tasks): the icon opens the search page in the main area. The **Back** button sits before the title at the top left. Like `Esc`, it goes back one level. Hover to see the destination. The `×` inside the search field only clears the keywords.
 - Re-entering the page keeps the last keywords, tab, results, and scroll position; only an explicit clear or `Esc` drops them.
 
 > A sidebar global-icon button always runs `selectPanel(its id)`, so every icon **must** register a `main` panel or `selectPanel` throws. That part is a host rule.
 
 ### Opening a session
 
-Open a result to see 40 numbered excerpts per page. Select a page or click a chat excerpt to jump to that exact occurrence. Archived sessions require a separate Restore and jump action.
+Open a result to see 40 numbered excerpts per page. Select a page or click a chat excerpt in an active session to jump to that exact occurrence.
+
+Archived excerpts are selectable text. Use **Show more context** or **Show less** to read longer excerpts in place. Each chat match has its own **Restore and jump** button. Title-only matches offer **Restore and open**.
 
 Tools & other shows read-only excerpts with the record type, time and highlighted text. Select text to copy it. Viewing a preview leaves the conversation closed and preserves its archive status. Related sessions in file details prefer chat matches. A tool-only reference opens a preview, with Back returning to file details.
 

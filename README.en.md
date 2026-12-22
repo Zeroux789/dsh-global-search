@@ -72,7 +72,7 @@ Restart DSH. The icon shows up in the top-left icon rail, next to Plugins and Sc
 
 - Search includes session titles. Space-separated terms must appear together in one searchable field or file body. Exact phrases get priority.
 - Each group starts with up to 12 items. Select a group and use Load more for up to 40 further matches at a time. After three minutes or a new search, loading more refreshes the results.
-- Archived sessions open in preview. Restore and open changes their status. Common secret fields are masked in plugin configuration. File contents and chat messages may still contain sensitive text.
+- Archived sessions open in a read-only preview. Only **Restore and jump** or **Restore and open** changes their archive status. Common secret fields are masked in plugin configuration. File contents and chat messages may still contain sensitive text.
 
 | Action | Effect |
 |---|---|

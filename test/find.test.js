@@ -72,6 +72,85 @@ test('a session click opens the context page, then row 41 navigates to the selec
   api.stopFind()
 })
 
+function nodes(tree) {
+  if (!tree?.tag) return []
+  return [tree, ...tree.children.flatMap(nodes)]
+}
+
+test('archived matches expand in place and only the independent restore button opens the selected hit', async () => {
+  const events = [user(1, '例子'), user(2, '例子' + '中'.repeat(320) + '例子')]
+  const snapshot = await collectMatches({ readSession: async () => ({ events }) }, 'demo', '例子')
+  const item = { kind: 'session', sessionId: 'demo', archived: true, otherMatches: 0 }
+  const calls = []
+  const ctx = { uiWorkspace: {
+    unarchiveSession: id => calls.push(['restore', id]),
+    openSession: id => calls.push(['open', id]),
+  } }
+  let expanded = null
+  const api = client({ fetch: async (url, opts) => {
+    const body = JSON.parse(opts.body)
+    return { ok: true, json: async () => ({
+      ok: true, kind: body.kind, page: 0, pages: 1,
+      positions: snapshot.groups.chat.map(({ seq, count, needle }) => ({ seq, count, needle })),
+      ...matchPage(snapshot, 'chat', 0, 40, body.includeContext),
+    }) }
+  } }, { useState: () => [expanded, value => { expanded = value }] })
+  const t = api.COPY.zh
+  api.store.set({ query: '例子', payload: { sessions: [item] } })
+  api.activateItem(item, ctx, t)
+  await new Promise(resolve => setImmediate(resolve))
+  const rows = () => nodes(api.MatchList({ detail: api.store.get().detail, t, ctx }))
+    .filter(node => node.tag === 'article')
+  const row = () => nodes(rows()[2])
+  const toggle = () => row().find(node => node.props?.['aria-expanded'] !== undefined)
+  const restore = () => row().find(node => node.children.includes(t.restoreJump))
+  const excerpt = () => row().find(node => node.tag.name === 'Highlight').props
+  assert.equal(rows().length, 3)
+  assert.ok(rows().every(node => !node.props.onClick))
+  assert.equal(nodes(rows()[0]).filter(node => node.tag === 'button').length, 1)
+  assert.equal(restore().props.disabled, false)
+  const initial = excerpt().text
+  toggle().props.onClick()
+  assert.equal(toggle().props['aria-expanded'], true)
+  assert.ok(excerpt().text.length > initial.length)
+  assert.equal(excerpt().ranges[0][0], events[1].data.content[0].text.lastIndexOf('例子'))
+  toggle().props.onClick()
+  assert.equal(excerpt().text, initial)
+  assert.deepEqual(calls, [])
+  const click = restore().props.onClick
+  const pending = click()
+  assert.ok(row().some(node => node.tag === 'button' && node.props.disabled))
+  await Promise.all([pending, click()])
+  assert.deepEqual(calls, [['restore', 'demo'], ['open', 'demo']])
+  assert.equal(api.store.get().find.index, 3)
+  api.stopFind()
+})
+
+test('archive preview survives a failed restore and going back prevents late navigation', async () => {
+  const api = client()
+  const t = api.COPY.zh
+  const item = { kind: 'session', archived: true, titleOnly: true, sessionId: 'demo' }
+  const detail = { item, result: { ok: true, kind: 'session', event: { around: [] } } }
+  let opens = 0
+  const ctx = { uiWorkspace: {
+    unarchiveSession: async () => { throw new Error('offline') },
+    openSession: () => { opens++ },
+  } }
+  api.store.set({ detail })
+  const button = () => nodes(api.DetailPane({ detail, t, ctx })).find(node => node.tag === 'button')
+  assert.equal(button().children[0], t.restore)
+  await button().props.onClick()
+  assert.equal(api.store.get().detail, detail)
+  assert.match(api.store.get().notice, /offline/)
+  assert.equal(button().props.disabled, false)
+  ctx.uiWorkspace.unarchiveSession = async () => {}
+  const pending = button().props.onClick()
+  api.leaveDetail()
+  await pending
+  assert.equal(opens, 0)
+  assert.equal(api.store.get().detail, undefined)
+})
+
 test('tool previews show the highlighted context without opening or restoring a conversation', async () => {
   const events = [
     user(1, '报告'),
@@ -94,10 +173,6 @@ test('tool previews show the highlighted context without opening or restoring a 
   const tool = { kind: 'tool-call', anchorSeq: 2, data: { root: { seq: 3 } } }
   assert.equal(api.targetsFor({ nodes: [tool] }, result.items).size, 0)
   const t = api.COPY.zh
-  function nodes(tree) {
-    if (!tree?.tag) return []
-    return [tree, ...tree.children.flatMap(nodes)]
-  }
   for (const archived of [false, true]) {
     const detail = { item: { kind: 'session', archived }, result }
     const list = nodes(api.MatchList({ detail, head: null, ctx: {}, t }))
@@ -169,19 +244,19 @@ test('count occurrences beyond both global caps, omitting reasoning and duplicat
 
 // Exercise the real Web module factory with simulated DSH services, without
 // registering a panel, opening a desktop app or reading a user's sessions.
-function client(extra = {}) {
+function client(extra = {}, hooks = {}) {
   const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   let api
   const mock = {
     window: { __ModuleLoader__: { load(module) { api = module.factory(() => ({
       createElement: (tag, props, ...children) => ({ tag, props, children: children.flat() }),
-      useState: initial => [initial, () => {}],
+      useState: initial => [initial, () => {}], ...hooks,
     })) } } },
     AbortController, setTimeout, clearTimeout, ...extra,
   }
   runInNewContext(source.replace('    // ---------- rendering ----------',
     `    return { ensureLoaded, targetsFor, rangesIn, startFind, stepFind, stopFind,
-        searchCurrentSession, centerMatch, mainFlow, store, activateItem, leaveDetail, MatchList, COPY,
+        searchCurrentSession, centerMatch, mainFlow, store, activateItem, leaveDetail, MatchList, DetailPane, COPY,
         mount: id => { mountedSession = id } }`), mock)
   return api
 }
