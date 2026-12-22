@@ -2,10 +2,75 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
-import { findExcerpt, findSession } from '../lib/session-find.js'
+import { collectMatches, findExcerpt, findSession, matchPage } from '../lib/session-find.js'
+import { SessionIndex } from '../lib/session-index.js'
 
 const text = value => ({ type: 'text', text: value })
 const user = (seq, value) => ({ seq, type: 'user/message', data: { source: { kind: 'user' }, content: [text(value)] } })
+
+test('cards, context pages and filters agree on whole-message occurrences, excluding tools', async () => {
+  const events = [
+    user(1, '前文'), user(2, '鲸鱼、鲸鱼'), user(3, '后文'),
+    { seq: 4, type: 'tool/call', data: { name: '鲸鱼', arguments: '鲸鱼' } },
+    { seq: 5, type: 'assistant/message', data: { message: { content: [
+      text('x'.repeat(4100) + '鲸鱼'.repeat(85)), { type: 'tool-call', arguments: '鲸鱼' },
+    ] } } },
+    { seq: 6, type: 'user/message', data: { source: { kind: 'notice' }, content: [text('鲸鱼')] } },
+  ].map(event => ({ ...event, time: event.seq * 100 }))
+  const sessionQuery = { readSession: async () => ({ events }) }
+  const idx = new SessionIndex({ sessionQuery })
+  idx.writeCache = async () => {}
+  await idx.buildOne({ header: { id: 'demo' } }, '1')
+  const card = idx.search('鲸鱼').sessions[0]
+  assert.equal(card.matches, 87)
+  assert.equal(card.otherMatches, 3)
+  const all = await collectMatches(sessionQuery, 'demo', '鲸鱼')
+  assert.deepEqual(all.totals, { chat: 87, other: 3 })
+  const list = [0, 40, 80].flatMap(offset => matchPage(all, 'chat', offset).items)
+  assert.equal(list.length, 87)
+  assert.equal(list[0].before, '前文')
+  assert.equal(list[0].after, '后文')
+  assert.deepEqual(list[1].ranges, [[3, 5]])
+  assert.equal(list[40].number, 41)
+  assert.equal(list[40].seq, 5)
+  assert.equal(list[40].occurrence, 38)
+  for (const row of list) assert.equal(row.text.slice(...row.ranges[0]), '鲸鱼')
+  for (const filters of [{ sinceMs: 300 }, { untilMs: 400 }, { eventTypes: ['assistant'] }, { eventTypes: ['tool'] }]) {
+    const filtered = idx.search('鲸鱼', { filters }).sessions[0]
+    const result = await collectMatches(sessionQuery, 'demo', '鲸鱼', filters)
+    assert.equal(result.totals.chat, filtered.matches)
+    assert.equal(result.totals.other, filtered.otherMatches)
+  }
+})
+
+test('a session click opens the context page, then row 41 navigates to the selected repeat', async () => {
+  const item = { kind: 'session', sessionId: 'demo', title: '模拟会话', matches: 50, otherMatches: 0 }
+  const opened = []
+  const ctx = { uiWorkspace: { openSession: id => opened.push(id) } }
+  const api = client({ fetch: async (url, opts) => {
+    const body = JSON.parse(opts.body)
+    assert.equal(body.kind, 'session-matches')
+    return { ok: true, json: async () => ({
+      ok: true, kind: body.kind, totals: { chat: 50, other: 0 }, scope: 'chat',
+      page: 1, pages: 2, positions: [{ seq: 3, count: 2, needle: '词' }, { seq: 9, count: 48, needle: '词' }],
+      items: [{ number: 41, role: 'user', seq: 9, occurrence: 38, needle: '词', text: '词', ranges: [[0, 1]] }],
+    }) }
+  } })
+  api.store.set({ query: '词', payload: { sessions: [item] } })
+  api.activateItem(item, ctx, api.COPY.zh)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(opened, [])
+  const detail = api.store.get().detail
+  const tree = api.MatchList({ detail, ctx, head: null, t: api.COPY.zh })
+  const button = tree.children.find(node => node?.props?.className === 'dgs-match-item').children[0]
+  button.props.onClick()
+  assert.deepEqual(opened, ['demo'])
+  assert.equal(api.store.get().find.total, 50)
+  assert.equal(api.store.get().find.index, 41)
+  api.stepFind(1)
+  assert.equal(api.store.get().find.index, 42)
+  api.stopFind()
+})
 
 test('count occurrences beyond both global caps, omitting reasoning and duplicate tool arguments', async () => {
   const events = [
@@ -32,12 +97,16 @@ function client(extra = {}) {
   const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
   let api
   const mock = {
-    window: { __ModuleLoader__: { load(module) { api = module.factory(() => ({})) } } },
+    window: { __ModuleLoader__: { load(module) { api = module.factory(() => ({
+      createElement: (tag, props, ...children) => ({ tag, props, children: children.flat() }),
+      useState: initial => [initial, () => {}],
+    })) } } },
     AbortController, setTimeout, clearTimeout, ...extra,
   }
   runInNewContext(source.replace('    // ---------- rendering ----------',
     `    return { ensureLoaded, targetsFor, rangesIn, startFind, stepFind, stopFind,
-        searchCurrentSession, centerMatch, mainFlow, store, mount: id => { mountedSession = id } }`), mock)
+        searchCurrentSession, centerMatch, mainFlow, store, activateItem, MatchList, COPY,
+        mount: id => { mountedSession = id } }`), mock)
   return api
 }
 

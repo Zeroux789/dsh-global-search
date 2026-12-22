@@ -17,7 +17,7 @@ Global search for DeepSeek Harness. One sidebar entry, one search surface over *
 
 The shipped session index uses FTS5's `unicode61` tokenizer, which folds a whole run of CJK ideographs into **one token**. `全局搜索会话内容` is indexed as a single term, so a query for `会话` never matches.
 
-This plugin uses only the official **read APIs** (`listSessions` / `filterEvents` / `readTitleSnapshots`) and builds its own derived index, matching literal substrings so Chinese queries work. The shipped `session-query-sqlite` row stays at `openAt: never` — nothing is enabled or reconfigured.
+This plugin uses only the official **read APIs** (`listSessions` / `readSession` / `readTitleSnapshots`) and builds its own derived index, matching literal substrings so Chinese queries work. The shipped `session-query-sqlite` row stays at `openAt: never` — nothing is enabled or reconfigured.
 
 It also collects the things you know exist but cannot quite name — memories, skills, scheduled tasks, workspaces, plugins, config items — into the same surface.
 
@@ -36,7 +36,7 @@ A plugin row is split by *what matched*: its identity and docs belong to Resourc
 
 - **Five groups**: All / Sessions / Files / Resources / Config, each with a hit count
 - **Filters** (Sessions and files only): workspace, time (presets or a calendar range), archived, hit location, file type
-- **Session hits jump straight there**: `uiWorkspace.openSession`, then the CSS Custom Highlight API marks the match — the chat DOM is never modified
+- **Browse occurrences** with speaker, timestamp and nearby text. Select an occurrence to jump to its highlight. Chat and tool counts are separate.
 - **Resources are actionable**: a workspace switches to it, a scheduled task opens the task panel, a plugin opens its page
 - **Bilingual**: UI copy follows the DSH language setting (中文 / English)
 - **No model calls**: local substring matching, latency varies with workspace size
@@ -103,7 +103,7 @@ lib/client.js          Client: search page, filters, detail pane, find bar
 
 ## Known limitations
 
-- Session documents are truncated per event type (messages 4000 chars, tool results 900), so only the head of a huge tool output is searchable.
+- Index v4 caches full user and assistant text locally. Other records are limited to 4,000 per session and tool results to 900 characters in global search. The detail page counts complete records.
 - File search has a 1.6 s soft deadline and a directory depth cap; very large trees may be truncated (the UI says so).
 - File search only covers **registered workspaces** — not the whole disk, and not the harness' own data directory.
 - A config hit shows its detail inside the page; it does not navigate the Settings page for you, because the Client exposes no settings navigation API.

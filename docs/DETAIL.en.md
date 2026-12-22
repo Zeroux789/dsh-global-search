@@ -19,7 +19,7 @@ A plugin row is split by *what matched*: its identity and docs land in Resources
 
 `@deepseek-ai/dsh-session-query-sqlite` tokenizes with FTS5 `unicode61`, which folds a whole run of CJK ideographs into ONE token. `全局搜索会话内容` is therefore a single indexed term and a query for `会话` never matches; the package documents token matching, not substring matching.
 
-This plugin uses only the official read APIs (`listSessions`, `filterEvents`, `readTitleSnapshots`) and matches the extracted documents as literals, so Chinese queries work. The shipped `session-query-sqlite` row stays at `openAt: never` and is left untouched.
+This plugin uses only the official read APIs (`listSessions`, `readSession`, `readTitleSnapshots`) and matches the extracted documents as literals, so Chinese queries work. The shipped `session-query-sqlite` row stays at `openAt: never` and is left untouched.
 
 ## Where the settings page text comes from
 
@@ -49,7 +49,7 @@ This happens in the background right after the plugin loads (about 1–2 s) and 
 
 ### Opening a session
 
-Choosing a session calls `uiWorkspace.openSession(sessionId)` (`SessionTarget` accepts a bare session id), returns the main area to the Conversation, and scrolls to the match. Archived sessions open in a read-only preview. Choose Restore and open to change their archive status. When opening fails, the panel shows the concrete error instead of doing nothing.
+Open a result to see 40 numbered excerpts per page. Select a page or click an excerpt to jump to that exact occurrence. Archived sessions require a separate Restore and jump action.
 
 ### Resources
 
@@ -90,13 +90,13 @@ Filters only narrow Sessions and files, therefore the filter row is hidden entir
 
 ### After opening a session
 
-On DSH 0.3.0-rc.4, opening a body hit reads a complete snapshot of that session. Search cards count matching records. The find bar counts individual occurrences, including repeats in one message.
+Counts represent non-overlapping occurrences in message text. Repeats count separately. Titles are excluded. The find bar keeps the selected ordinal and filters from the context page.
 
 - The bar appears only in the matching main chat view. Opening a tool hit targets tool and context records. The magnifier searches user and assistant text in the current conversation.
 - Press Enter or click the magnifier again to search. Escape cancels editing. The arrows scroll smoothly unless reduced motion is enabled.
 - The arrows cycle in chronological order. Missing history loads through `ISession.loadThrough(seq)`. The plugin highlights the matching message or shows an excerpt if it cannot locate rendered text.
 - Title-only hits open without the bar. For nonconsecutive terms the bar follows the first term. Click the magnifier and press Enter to refresh the count after new messages arrive.
-- The global index still clips long messages. Full counts apply to the opened session only.
+- The context page reads a fresh session snapshot. Short messages include nearby text within the selected filters.
 
 ## Index and cache
 
@@ -106,7 +106,7 @@ The index is derived data: deleting the cache directory is safe and regenerates 
 
 ## Known limitations
 
-- The index lives in Host memory and truncates document text per event type (messages 4000 characters, tool results 900), so only the head of a huge tool output is searchable.
+- Index v4 caches full user and assistant text locally. Other records are limited to 4,000 per session and tool results to 900 characters in global search. The detail page counts complete records.
 - File content search has a 1.6 s soft deadline and a depth cap; very large trees may be truncated (the panel says so).
 - A config hit shows its detail inside the page; it does not navigate the Settings page for you.
 - The HTTP routes accept loopback callers only and require the plugin's own marker header.

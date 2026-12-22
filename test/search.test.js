@@ -108,7 +108,10 @@ test('host serves every match once across pages and expires old result sets', as
   await apply({
     webServer: { register(route) { routes.set(route.path.split('/').pop(), route.handler); return () => {} } },
     effect: fn => t.after(fn()),
-    sessionQuery: { listSessions: () => records, filterEvents: () => [{ text: '分页测试', type: 'user/message', seq: 1 }] },
+    sessionQuery: { listSessions: () => records, filterEvents: () => [
+      { text: '分页测试'.repeat(43), type: 'user/message', seq: 1 },
+      { text: '分页工具', type: 'tool/result', seq: 2 },
+    ] },
     workspaceRegistry: { list: () => [{ id: 'demo', title: 'Demo', path: dir }] },
   })
   async function call(path, body) {
@@ -129,6 +132,18 @@ test('host serves every match once across pages and expires old result sets', as
   assert.equal(first.scanned, 0)
   assert.equal(first.totals.sessions, 95)
   assert.equal(first.sessions.length, 12)
+  assert.equal(first.sessions[0].matches, 43)
+  const matchRequest = { kind: 'session-matches', sessionId: first.sessions[0].sessionId, query: '分页' }
+  const page = await call('detail', matchRequest)
+  assert.deepEqual(page.totals, { chat: 43, other: 1 })
+  assert.equal(page.items.length, 40)
+  const last = await call('detail', { ...matchRequest, page: 1, token: page.token })
+  assert.equal(last.token, page.token)
+  assert.deepEqual(last.items.map(row => row.number), [41, 42, 43])
+  assert.equal(last.items[0].occurrence, 40)
+  assert.equal(last.positions[0].count, 43)
+  const tools = await call('detail', { ...matchRequest, scope: 'other', token: page.token })
+  assert.equal(tools.items[0].seq, 2)
   const all = [...first.sessions]
   const next = { group: 'sessions', snapshot: first.snapshot }
   for (const offset of [12, 52, 92]) all.push(...(await call('query', { ...next, offset })).rows)
