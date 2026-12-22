@@ -90,12 +90,12 @@ Filters only narrow Sessions and files, therefore the filter row is hidden entir
 
 ### After opening a session
 
-For matches in message text, the find bar searches rendered text and prefers the matching context. For separated terms it searches the first term.
+On DSH 0.3.0-rc.4, opening a body hit reads a complete snapshot of that session. Search cards count matching records. The find bar counts individual occurrences, including repeats in one message.
 
-- every match in the page is highlighted through the CSS Custom Highlight API (the chat DOM is never modified); the current match is painted solid amber with near-black text and scrolled into view, so it stays legible in both themes;
-- the bar shows the keywords and `current/total`; `↑` `↓` step through matches and `×` clears the highlight;
-- title-only hits open without a find bar;
-- chat content loads incrementally: when the match is in an earlier, not-yet-rendered message, the bar asks you to scroll up, then press next again.
+- Chat counts user and assistant prose. Tools & other covers tool events and injected context. Switch groups when both have hits. The selected event determines the initial group.
+- The arrows cycle in chronological order. Missing history loads through `ISession.loadThrough(seq)`. The plugin highlights the matching message or shows an excerpt if it cannot locate rendered text.
+- Title-only hits open without the bar. For nonconsecutive terms the bar follows the first term. Reopen the result to refresh counts after new messages arrive.
+- The global index still clips long messages. Full counts apply to the opened session only.
 
 ## Index and cache
 
