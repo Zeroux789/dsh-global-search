@@ -77,6 +77,53 @@ function nodes(tree) {
   return [tree, ...tree.children.flatMap(nodes)]
 }
 
+test('Back and Escape leave details first, then clear the query without leaving search', () => {
+  let escape
+  const document = { body: {}, addEventListener(key, handler) { if (key === 'keydown') escape = handler } }
+  const api = client({ document, fetch: async () => ({ ok: false }) }, {
+    useRef: current => ({ current }), useMemo: fn => fn(), useCallback: fn => fn,
+    useLayoutEffect() {}, useEffect: fn => fn(),
+  })
+  const filters = { ...api.store.get().filters, time: 'week' }
+  const history = ['鲸鱼']
+  const payload = { sessions: [], scope: 'all' }
+  const detail = { item: { title: '模拟会话' } }
+  const render = () => nodes(api.SearchChrome({ state: api.store.get(), ctx: {}, t: api.COPY.zh }))
+  const back = tree => tree.find(node => node.props?.className?.includes('dgs-return'))
+  for (const keyboard of [false, true]) {
+    let focused = false
+    api.store.set({ surface: 'page', query: '鲸鱼', tab: 'sessions', history, filters, payload, detail })
+    const activate = tree => {
+      const input = tree.find(node => node.tag === 'input')
+      input.props.ref.current = {
+        focus: () => { focused = true },
+        closest: () => ({ getClientRects: () => [{}] }),
+      }
+      if (!keyboard) return back(tree).props.onClick()
+      const event = { key: 'Escape', target: document.body, preventDefault() {} }
+      const current = api.store.get()
+      escape({ ...event, isComposing: true })
+      escape({ ...event, defaultPrevented: true })
+      assert.equal(api.store.get(), current)
+      escape(event)
+    }
+    activate(render())
+    assert.equal(api.store.get().detail, undefined)
+    assert.equal(api.store.get().query, '鲸鱼')
+    assert.equal(api.store.get().payload, payload)
+    activate(render())
+    const state = api.store.get()
+    assert.equal(focused, true)
+    assert.equal(state.surface, 'page')
+    assert.equal(state.query, '')
+    assert.equal(state.payload, undefined)
+    assert.equal(state.tab, 'sessions')
+    assert.equal(state.filters, filters)
+    assert.equal(state.history, history)
+    assert.equal(back(render()), undefined)
+  }
+})
+
 test('archived matches expand in place and only the independent restore button opens the selected hit', async () => {
   const events = [user(1, '例子'), user(2, '例子' + '中'.repeat(320) + '例子')]
   const snapshot = await collectMatches({ readSession: async () => ({ events }) }, 'demo', '例子')
@@ -249,6 +296,7 @@ function client(extra = {}, hooks = {}) {
   let api
   const mock = {
     window: { __ModuleLoader__: { load(module) { api = module.factory(() => ({
+      Fragment: 'fragment',
       createElement: (tag, props, ...children) => ({ tag, props, children: children.flat() }),
       useState: initial => [initial, () => {}], ...hooks,
     })) } } },
@@ -256,7 +304,7 @@ function client(extra = {}, hooks = {}) {
   }
   runInNewContext(source.replace('    // ---------- rendering ----------',
     `    return { ensureLoaded, targetsFor, rangesIn, startFind, stepFind, stopFind,
-        searchCurrentSession, centerMatch, mainFlow, store, activateItem, leaveDetail, MatchList, DetailPane, COPY,
+        searchCurrentSession, centerMatch, mainFlow, store, activateItem, leaveDetail, SearchChrome, MatchList, DetailPane, COPY,
         mount: id => { mountedSession = id } }`), mock)
   return api
 }

@@ -81,7 +81,7 @@ Restart DSH. The icon shows up in the top-left icon rail, next to Plugins and Sc
 | `↑` `↓` | Move the selection |
 | `Enter` | Open the selected result |
 | `Tab` | Cycle through the five groups |
-| `Esc` | Leave the search page (inside a detail view: back to results) |
+| `Esc` | Go back one level in details or clear the query and stay on the search page |
 
 This plugin **binds no keyboard shortcut**; `Ctrl/Cmd + K` is the harness' own workspace search.
 

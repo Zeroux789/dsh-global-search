@@ -42,8 +42,8 @@ This happens in the background right after the plugin loads (about 1–2 s) and 
 - Each group starts with up to 12 items. Select a group and use Load more for up to 40 further matches at a time. After three minutes or a new search, loading more refreshes the results.
 - Archived sessions open in a read-only preview. Only **Restore and jump** or **Restore and open** changes their archive status. Common secret fields are masked in plugin configuration. File contents and chat messages may still contain sensitive text.
 
-- **Top-left global icon list** (the row that holds Plugins and Scheduled tasks): the icon opens the search page in the main area. The **Back** button stays visible above the scrolling list, next to the result counts or detail title. Like `Esc`, it goes back one level. Hover to see the destination. The `×` inside the search field only clears the keywords.
-- Re-entering the page keeps the last keywords, tab, results, and scroll position; only an explicit clear or `Esc` drops them.
+- **Top-left global icon list** (the row that holds Plugins and Scheduled tasks): the icon opens the search page in the main area. The **Back** button stays visible above the scrolling list, next to the result counts or detail title. Hover to see the destination. The `×` inside the search field only clears the keywords.
+- Re-entering the page keeps the last keywords, tab, results, and scroll position.
 
 > A sidebar global-icon button always runs `selectPanel(its id)`, so every icon **must** register a `main` panel or `selectPanel` throws. That part is a host rule.
 
@@ -86,11 +86,11 @@ Filters only narrow Sessions and files, therefore the filter row is hidden entir
 
 ### Interaction
 
-- Type to search (220 ms debounce); `↑` `↓` to move, `Enter` to open, `Tab` to cycle All / Sessions / Files / Resources / Config, `Esc` to close.
-- The **Clear** button appears in the field only when there is text and only clears the keywords; use **Back** above the results to leave the page.
+- Type to search (220 ms debounce); `↑` `↓` to move, `Enter` to open, `Tab` to cycle All / Sessions / Files / Resources / Config.
+- In details, **Back** or `Esc` returns to the previous level. In results, both clear the query and focus the search field, just like **Clear**. The tab, filters and recent searches stay intact. **Back** disappears when the query is empty.
 - The search page fills the main area on its own, so the sidebar and every other control stay usable.
 - An empty query shows recent searches (12 entries in local storage, each removable, or clear all).
-- Re-entering the page restores the last keywords, tab, results, and scroll position; only an explicit clear or `Esc` drops them.
+- Re-entering the page restores the last keywords, tab, results, and scroll position.
 
 ### After opening a session
 
