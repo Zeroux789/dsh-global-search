@@ -37,7 +37,7 @@ function client(extra = {}) {
   }
   runInNewContext(source.replace('    // ---------- rendering ----------',
     `    return { ensureLoaded, targetsFor, rangesIn, startFind, stepFind, stopFind,
-        switchFindScope, store, mount: id => { mountedSession = id } }`), mock)
+        searchCurrentSession, centerMatch, mainFlow, store, mount: id => { mountedSession = id } }`), mock)
   return api
 }
 
@@ -91,7 +91,7 @@ test('a late history page highlights the exact occurrence inside the selected me
   const element = {
     dataset: { chatNodeKey: 'answer' },
     closest: selector => selector === '[data-chat-node-key]' ? element : null,
-    scrollIntoView: () => jumps.push('scroll'),
+    scrollIntoView: options => jumps.push(options.behavior),
   }
   const flow = { closest: () => null, getClientRects: () => [{}], querySelectorAll: () => [element] }
   const api = client({
@@ -134,12 +134,12 @@ test('a late history page highlights the exact occurrence inside the selected me
   api.stepFind(1)
   await flush()
   assert.equal([...highlights.get('dgs-find-current')][0].offset, 3)
-  assert.deepEqual(jumps, [4, 'scroll', 'scroll', 'scroll', 'scroll'])
+  assert.deepEqual(jumps, [4, 'smooth', 'smooth'])
   api.stopFind()
   assert.equal(highlights.size, 0)
 })
 
-test('navigation wraps by occurrence, switches scope, ignores a superseded history load', async () => {
+test('navigation wraps by occurrence and ignores a superseded history load', async () => {
   const requests = []
   let finish
   const delayed = new Promise(resolve => { finish = resolve })
@@ -171,10 +171,54 @@ test('navigation wraps by occurrence, switches scope, ignores a superseded histo
   assert.equal(state().index, 1)
   api.stepFind(-1)
   assert.equal(state().index, 3)
-  api.switchFindScope()
-  assert.equal(state().total, 1)
-  assert.equal(state().scope, 'other')
   api.stopFind()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(state().active, false)
+})
+
+test('scrolls once to the match inside a long message and respects reduced motion', () => {
+  const calls = []
+  let reduced = false
+  const api = client({
+    matchMedia: () => ({ matches: reduced }),
+    getComputedStyle: () => ({ overflowY: 'auto' }),
+  })
+  const root = { parentElement: {
+    scrollTop: 100, scrollHeight: 3000, clientHeight: 600,
+    getBoundingClientRect: () => ({ top: 50 }),
+    scrollTo: ({ top, behavior }) => calls.push([top, behavior]),
+  } }
+  const range = { getBoundingClientRect: () => ({ top: 950, height: 20 }) }
+  api.centerMatch(root, range)
+  reduced = true
+  api.centerMatch(root, range)
+  assert.deepEqual(calls, [[710, 'smooth'], [710, 'instant']])
+})
+
+test('magnifier stays in the mounted main conversation and refreshes the keyword', async () => {
+  let hidden = false
+  const queries = []
+  const flow = { closest: () => null, getClientRects: () => [{}], checkVisibility: () => !hidden }
+  const api = client({
+    document: { querySelectorAll: () => [flow] },
+    fetch: async (url, opts) => {
+      const { sessionId, query, kind } = JSON.parse(opts.body)
+      queries.push([sessionId, query, kind])
+      return { ok: true, json: async () => ({ ok: true, chat: [], other: [{ seq: 5, count: 8 }] }) }
+    },
+  })
+  api.mount('demo')
+  await api.startFind({}, { sessionId: 'demo' }, '旧词')
+  assert.equal(api.searchCurrentSession('demo', '  '), false)
+  assert.equal(api.searchCurrentSession('other', '新词'), false)
+  hidden = true
+  assert.equal(api.mainFlow(), undefined)
+  assert.equal(api.searchCurrentSession('demo', '新词'), false)
+  hidden = false
+  assert.equal(api.searchCurrentSession('demo', ' 新词 '), true)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(queries, [['demo', '旧词', 'session-find'], ['demo', '新词', 'session-find']])
+  assert.equal(api.store.get().find.query, '新词')
+  assert.equal(api.store.get().find.total, 0)
+  api.stopFind()
 })

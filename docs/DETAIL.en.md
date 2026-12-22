@@ -92,9 +92,10 @@ Filters only narrow Sessions and files, therefore the filter row is hidden entir
 
 On DSH 0.3.0-rc.4, opening a body hit reads a complete snapshot of that session. Search cards count matching records. The find bar counts individual occurrences, including repeats in one message.
 
-- Chat counts user and assistant prose. Tools & other covers tool events and injected context. Switch groups when both have hits. The selected event determines the initial group.
+- The bar appears only in the matching main chat view. Opening a tool hit targets tool and context records. The magnifier searches user and assistant text in the current conversation.
+- Press Enter or click the magnifier again to search. Escape cancels editing. The arrows scroll smoothly unless reduced motion is enabled.
 - The arrows cycle in chronological order. Missing history loads through `ISession.loadThrough(seq)`. The plugin highlights the matching message or shows an excerpt if it cannot locate rendered text.
-- Title-only hits open without the bar. For nonconsecutive terms the bar follows the first term. Reopen the result to refresh counts after new messages arrive.
+- Title-only hits open without the bar. For nonconsecutive terms the bar follows the first term. Click the magnifier and press Enter to refresh the count after new messages arrive.
 - The global index still clips long messages. Full counts apply to the opened session only.
 
 ## Index and cache
