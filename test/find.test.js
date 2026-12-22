@@ -61,7 +61,7 @@ test('a session click opens the context page, then row 41 navigates to the selec
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(opened, [])
   const detail = api.store.get().detail
-  const tree = api.MatchList({ detail, ctx, head: null, t: api.COPY.zh })
+  const tree = api.MatchList({ detail, ctx, t: api.COPY.zh })
   const button = tree.children.find(node => node?.props?.className === 'dgs-match-item').children[0]
   button.props.onClick()
   assert.deepEqual(opened, ['demo'])
@@ -175,7 +175,7 @@ test('tool previews show the highlighted context without opening or restoring a 
   const t = api.COPY.zh
   for (const archived of [false, true]) {
     const detail = { item: { kind: 'session', archived }, result }
-    const list = nodes(api.MatchList({ detail, head: null, ctx: {}, t }))
+    const list = nodes(api.MatchList({ detail, ctx: {}, t }))
     const controls = list.filter(node => node.tag === 'button')
     assert.deepEqual(controls.map(node => node.children[0]), [t.chatHits(1), t.otherHits(2)])
     assert.equal(controls[1].props['aria-pressed'], true)
