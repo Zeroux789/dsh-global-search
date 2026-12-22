@@ -39,7 +39,7 @@ A plugin row is split by *what matched*: its identity and docs belong to Resourc
 - **Session hits jump straight there**: `uiWorkspace.openSession`, then the CSS Custom Highlight API marks the match — the chat DOM is never modified
 - **Resources are actionable**: a workspace switches to it, a scheduled task opens the task panel, a plugin opens its page
 - **Bilingual**: UI copy follows the DSH language setting (中文 / English)
-- **No model calls**: local substring matching, 100–300 ms per query
+- **No model calls**: local substring matching, latency varies with workspace size
 
 ## Install
 
@@ -69,6 +69,10 @@ Either way, add the package name to that directory's `package.json`:
 Restart DSH. The icon shows up in the top-left icon rail, next to Plugins and Scheduled tasks.
 
 ## Usage
+
+- Search includes session titles. Space-separated terms must appear together in one searchable field or file body. Exact phrases get priority.
+- Each group starts with up to 12 items. Select a group and use Load more for up to 40 further matches at a time. After three minutes or a new search, loading more refreshes the results.
+- Archived sessions open in preview. Restore and open changes their status. Common secret fields are masked in plugin configuration. File contents and chat messages may still contain sensitive text.
 
 | Action | Effect |
 |---|---|

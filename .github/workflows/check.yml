@@ -2,7 +2,7 @@ name: check
 
 on:
   push:
-    branches: [main]
+    branches: [main, bugKiller]
   pull_request:
 
 jobs:
@@ -21,3 +21,5 @@ jobs:
       - name: Validate JSON files
         run: |
           node -e "for (const f of ['package.json','locale/zh.json','locale/en.json']) JSON.parse(require('fs').readFileSync(f,'utf8'))"
+      - name: Search regression tests
+        run: node --test

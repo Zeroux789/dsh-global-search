@@ -1,0 +1,138 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { Catalog } from '../lib/catalog.js'
+import { SessionIndex } from '../lib/session-index.js'
+import { readPreview, searchFiles } from '../lib/file-search.js'
+import { buildSnippet, parseQuery, scoreText } from '../lib/text.js'
+import { apply } from '../lib/index.js'
+
+async function temp(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'dgs-test-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  return dir
+}
+
+test('terms must all match, literal phrase ranks higher', () => {
+  const query = parseQuery('会话 西瓜')
+  assert.equal(scoreText('会话内容', query).score, 0)
+  assert.ok(scoreText('会话 西瓜', query).score > scoreText('西瓜和会话', query).score)
+})
+
+test('a snippet ending at the last character keeps its entire highlight', () => {
+  const text = '前'.repeat(60) + '中文'
+  const snippet = buildSnippet(text, [[60, 62]])
+  assert.equal(snippet.text.slice(...snippet.ranges[0]), '中文')
+})
+
+test('title outranks body, respects filters and archived status', () => {
+  const idx = new SessionIndex({})
+  idx.archived.add('title')
+  for (const [id, title, type, text] of [
+    ['tool', '', 'tool/result', '项目复盘'],
+    ['user', '', 'user/message', '项目复盘'],
+    ['title', '项目复盘', 'assistant/message', '其他内容'],
+  ]) idx.sessions.set(id, { id, title, header: {}, docs: [{ seq: 1, type, text, time: 30 }] })
+  const hits = idx.search('项目复盘').sessions
+  assert.deepEqual(hits.map(item => item.sessionId), ['title', 'user', 'tool'])
+  assert.ok(hits[0].titleOnly && hits[0].archived)
+  assert.equal(idx.search('复盘', { filters: { eventTypes: ['user'] } }).total, 1)
+  assert.equal(idx.search('复盘', { filters: { sinceMs: 31 } }).total, 0)
+  assert.equal(idx.search('复盘', { filters: { archived: 'no' } }).total, 2)
+  assert.equal(idx.event('title', -1).around[0].text, '其他内容')
+})
+
+test('rename with unchanged message revision, including beyond the first batch', async () => {
+  const ids = Array.from({ length: 205 }, (_, i) => String(i))
+  const idx = new SessionIndex({
+    sessionPersistence: { list: () => ids.map(id => ({ header: { id }, revision: 1 })) },
+    sessionQuery: {
+      listSessions: () => ids.map(id => ({ header: { id } })),
+      readTitleSnapshots: batch => batch.map(sessionId => ({
+        sessionId, status: 'fulfilled', value: { title: { title: '新标题' + sessionId } },
+      })),
+    },
+  })
+  idx.writeCache = async () => {}
+  for (const id of ids) idx.sessions.set(id, { id, revision: '1', header: {}, docs: [], title: '旧标题' })
+  await idx.sync()
+  assert.equal(idx.search('新标题204').total, 1)
+  assert.equal(idx.search('旧标题').total, 0)
+})
+
+test('UI settings survive filtering, secrets never enter config search or detail', async () => {
+  const cat = new Catalog({ configEditor: { configuration: () => [{
+    name: 'theme-demo', id: 'demo', override: {
+      apiKey: 'sensitive-test', authData: [{ password: 'sensitive-test', region: '华东' }],
+      headers: { Authorization: 'sensitive-test' }, request: 'https://example.test/?token=sensitive-test',
+    },
+  }] } })
+  cat.buildUiEntries = async () => [{ id: 'ui:demo', kind: 'setting-ui', title: '暗色主题',
+    fields: [], lowerTitle: '暗色主题', lowerBody: 'dark', lowerDescription: 'theme', english: 'Dark', description: 'theme' }]
+  await cat.ensure()
+  assert.equal(cat.search('暗色主题').settings[0].id, 'ui:demo')
+  assert.equal(cat.search('dark').settings[0].id, 'ui:demo')
+  assert.equal(cat.search('华东').settings.length, 1)
+  assert.equal(cat.search('sensitive-test').settings.length, 0)
+  assert.doesNotMatch(JSON.stringify(cat.detail('config:demo')), /sensitive-test/)
+})
+
+test('exact filename after 24 body matches wins, multi-word file terms must all match', async t => {
+  const dir = await temp(t)
+  const roots = [{ id: 'w', path: dir }]
+  for (let i = 0; i < 24; i++) await writeFile(join(dir, 'a' + i + '.txt'), 'target.txt')
+  await writeFile(join(dir, 'target.txt'), '西瓜\n会话')
+  const result = await searchFiles(roots, 'target.txt', { limit: 12, deadlineMs: 10000 })
+  assert.equal(result.total, 25)
+  assert.equal(result.files[0].name, 'target.txt')
+  assert.equal(result.files.length, 12)
+  assert.equal((await searchFiles(roots, '会话 香蕉')).files.length, 0)
+  assert.equal((await searchFiles(roots, '会话 西瓜')).files.length, 1)
+  assert.equal((await searchFiles(roots, '会话', { deadlineMs: -1 })).truncated, true)
+  assert.equal(await readPreview(roots, join(dir, '..', 'outside.txt')), undefined)
+  assert.equal((await readPreview(roots, join(dir, 'target.txt'), 2)).text, '西瓜\n…')
+})
+
+test('host serves every match once across pages and expires old result sets', async t => {
+  const dir = await temp(t)
+  const old = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  t.after(() => { if (old === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = old })
+  const routes = new Map()
+  const records = Array.from({ length: 95 }, (_, i) => ({ header: { id: String(i) } }))
+  await mkdir(join(dir, 'memory'))
+  await apply({
+    webServer: { register(route) { routes.set(route.path.split('/').pop(), route.handler); return () => {} } },
+    effect: fn => t.after(fn()),
+    sessionQuery: { listSessions: () => records, filterEvents: () => [{ text: '分页测试', type: 'user/message', seq: 1 }] },
+    workspaceRegistry: { list: () => [{ id: 'demo', title: 'Demo', path: dir }] },
+  })
+  async function call(path, body) {
+    const req = Object.assign(Readable.from([Buffer.from(JSON.stringify(body))]), {
+      socket: { remoteAddress: '127.0.0.1' }, method: 'POST', headers: { 'x-dsh-global-search': '1' },
+    })
+    let result
+    await routes.get(path)(req, { writeHead(code) { assert.equal(code, 200) }, end(data) { result = JSON.parse(data) } })
+    return result
+  }
+  for (let i = 0; i < 500 && (await call('status', {})).index.phase !== 'ready'; i++) {
+    await new Promise(resolve => setTimeout(resolve, 10))
+  }
+  const status = await call('status', {})
+  assert.equal(status.index.indexed, 95)
+  assert.equal(status.workspaces[0].id, 'demo')
+  const first = await call('query', { query: '分页', kinds: ['sessions'] })
+  assert.equal(first.scanned, 0)
+  assert.equal(first.totals.sessions, 95)
+  assert.equal(first.sessions.length, 12)
+  const all = [...first.sessions]
+  const next = { group: 'sessions', snapshot: first.snapshot }
+  for (const offset of [12, 52, 92]) all.push(...(await call('query', { ...next, offset })).rows)
+  assert.equal(new Set(all.map(item => item.sessionId)).size, 95)
+  await call('query', { query: '其他', kinds: ['sessions'] })
+  assert.ok((await call('query', next)).expired)
+})

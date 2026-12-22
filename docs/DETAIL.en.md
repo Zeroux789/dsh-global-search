@@ -38,6 +38,10 @@ This happens in the background right after the plugin loads (about 1–2 s) and 
 
 ## Using it
 
+- Search includes session titles. Space-separated terms must appear together in one searchable field or file body. Exact phrases get priority.
+- Each group starts with up to 12 items. Select a group and use Load more for up to 40 further matches at a time. After three minutes or a new search, loading more refreshes the results.
+- Archived sessions open in preview. Restore and open changes their status. Common secret fields are masked in plugin configuration. File contents and chat messages may still contain sensitive text.
+
 - **Top-left global icon list** (the row that holds Plugins and Scheduled tasks): the icon opens the search page in the main area. The page header carries the title on the left and a **Back** button on the right (back to the Conversation; inside a detail view it returns to the results). The `×` inside the search field only clears the keywords.
 - Re-entering the page keeps the last keywords, tab, results, and scroll position; only an explicit clear or `Esc` drops them.
 
@@ -45,7 +49,7 @@ This happens in the background right after the plugin loads (about 1–2 s) and 
 
 ### Opening a session
 
-Choosing a session calls `uiWorkspace.openSession(sessionId)` (`SessionTarget` accepts a bare session id), returns the main area to the Conversation, and scrolls to the match. An archived session is unarchived first. When opening fails, the panel shows the concrete error instead of doing nothing.
+Choosing a session calls `uiWorkspace.openSession(sessionId)` (`SessionTarget` accepts a bare session id), returns the main area to the Conversation, and scrolls to the match. Archived sessions open in a read-only preview. Choose Restore and open to change their archive status. When opening fails, the panel shows the concrete error instead of doing nothing.
 
 ### Resources
 
@@ -86,11 +90,11 @@ Filters only narrow Sessions and files, therefore the filter row is hidden entir
 
 ### After opening a session
 
-Choosing a session result opens it and raises a find bar at the top-right:
+For matches in message text, the find bar searches rendered text and prefers the matching context. For separated terms it searches the first term.
 
 - every match in the page is highlighted through the CSS Custom Highlight API (the chat DOM is never modified); the current match is painted solid amber with near-black text and scrolled into view, so it stays legible in both themes;
 - the bar shows the keywords and `current/total`; `↑` `↓` step through matches and `×` clears the highlight;
-- an archived session is unarchived first;
+- title-only hits open without a find bar;
 - chat content loads incrementally: when the match is in an earlier, not-yet-rendered message, the bar asks you to scroll up, then press next again.
 
 ## Index and cache
