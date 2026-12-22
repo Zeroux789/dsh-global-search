@@ -72,6 +72,82 @@ test('a session click opens the context page, then row 41 navigates to the selec
   api.stopFind()
 })
 
+test('tool previews show the highlighted context without opening or restoring a conversation', async () => {
+  const events = [
+    user(1, '报告'),
+    { type: 'tool/call', seq: 2, time: 100, data: { name: 'read', arguments: '报告.md' } },
+    { type: 'tool/result', seq: 3, time: 200, data: { message: { content: [
+      text('前'.repeat(240) + '状态\r\n  报告' + '后'.repeat(340)),
+    ] } } },
+  ]
+  const snapshot = await collectMatches({ readSession: async () => ({ events }) }, 'demo', '报告')
+  const result = { ...matchPage(snapshot, 'other'), page: 0, pages: 1, positions: [] }
+  assert.equal(result.items[0].toolName, 'read')
+  assert.equal(result.items[1].type, 'tool/result')
+  assert.ok(result.items[1].text.includes('状态\n报告'))
+  const phrase = await collectMatches({ readSession: async () => ({ events }) }, 'demo', '状态 报告')
+  const excerpt = matchPage(phrase, 'other').items[0]
+  assert.equal(excerpt.text.slice(...excerpt.ranges[0]), '状态\n报告')
+  assert.ok(result.items[1].text.length > 400)
+  for (const hit of result.items) assert.equal(hit.text.slice(...hit.ranges[0]), '报告')
+  const api = client()
+  const tool = { kind: 'tool-call', anchorSeq: 2, data: { root: { seq: 3 } } }
+  assert.equal(api.targetsFor({ nodes: [tool] }, result.items).size, 0)
+  const t = api.COPY.zh
+  function nodes(tree) {
+    if (!tree?.tag) return []
+    return [tree, ...tree.children.flatMap(nodes)]
+  }
+  for (const archived of [false, true]) {
+    const detail = { item: { kind: 'session', archived }, result }
+    const list = nodes(api.MatchList({ detail, head: null, ctx: {}, t }))
+    const controls = list.filter(node => node.tag === 'button')
+    assert.deepEqual(controls.map(node => node.children[0]), [t.chatHits(1), t.otherHits(2)])
+    assert.equal(controls[1].props['aria-pressed'], true)
+    const cards = list.filter(node => node.tag.name === 'ToolPreview').map(node => node.tag(node.props))
+    assert.equal(cards.length, 2)
+    assert.ok(cards.every(card => card.tag === 'article'))
+    const contents = cards.flatMap(nodes)
+    assert.ok(contents.every(node => !node.props?.onClick && node.tag !== 'button'))
+    assert.ok(contents.some(node => node.children.includes('read')))
+    assert.ok(contents.some(node => node.children.includes(t.toolKinds['tool/result'])))
+    assert.equal(contents.filter(node => node.tag.name === 'Highlight').length, 2)
+  }
+})
+
+test('file references prefer chat, with a reversible preview for tool-only matches', async () => {
+  const events = [
+    user(1, 'chat.txt'),
+    { seq: 2, type: 'tool/call', time: 200, data: { name: 'read', arguments: 'chat.txt tool.txt' } },
+  ]
+  const sessionQuery = { readSession: async () => ({ events }) }
+  const idx = new SessionIndex({ sessionQuery })
+  idx.writeCache = async () => {}
+  await idx.buildOne({ header: { id: 'demo' } }, '1')
+  const chat = idx.sessionsMentioning('chat.txt')[0]
+  assert.equal(chat.previewOnly, false)
+  assert.equal(chat.seq, 1)
+  const item = idx.sessionsMentioning('tool.txt')[0]
+  assert.equal(item.previewOnly, true)
+  const requests = []
+  const api = client({ fetch: async (url, opts) => {
+    requests.push(JSON.parse(opts.body))
+    return { ok: true, json: async () => ({ ok: true, scope: 'other', totals: { chat: 0, other: 1 } }) }
+  } })
+  const parent = { item: { kind: 'file', name: 'tool.txt' } }
+  const payload = { sessions: [] }
+  api.store.set({ detail: parent, query: 'txt', payload })
+  api.activateItem({ ...item, kind: 'session', archived: true, findText: parent.item.name }, {}, api.COPY.zh)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(requests[0].query, 'tool.txt')
+  assert.equal(requests[0].scope, 'other')
+  assert.deepEqual(requests[0].filters.eventTypes, ['tool'])
+  assert.equal(api.store.get().detail.result.scope, 'other')
+  assert.equal(api.store.get().payload, payload)
+  api.leaveDetail()
+  assert.equal(api.store.get().detail, parent)
+})
+
 test('count occurrences beyond both global caps, omitting reasoning and duplicate tool arguments', async () => {
   const events = [
     user(1, 'a'.repeat(4100) + '鲸鱼 鲸鱼'),
@@ -105,7 +181,7 @@ function client(extra = {}) {
   }
   runInNewContext(source.replace('    // ---------- rendering ----------',
     `    return { ensureLoaded, targetsFor, rangesIn, startFind, stepFind, stopFind,
-        searchCurrentSession, centerMatch, mainFlow, store, activateItem, MatchList, COPY,
+        searchCurrentSession, centerMatch, mainFlow, store, activateItem, leaveDetail, MatchList, COPY,
         mount: id => { mountedSession = id } }`), mock)
   return api
 }

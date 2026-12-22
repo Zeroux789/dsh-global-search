@@ -144,6 +144,8 @@ test('host serves every match once across pages and expires old result sets', as
   assert.equal(last.positions[0].count, 43)
   const tools = await call('detail', { ...matchRequest, scope: 'other', token: page.token })
   assert.equal(tools.items[0].seq, 2)
+  assert.equal(tools.items[0].type, 'tool/result')
+  assert.deepEqual(tools.positions, [])
   const all = [...first.sessions]
   const next = { group: 'sessions', snapshot: first.snapshot }
   for (const offset of [12, 52, 92]) all.push(...(await call('query', { ...next, offset })).rows)

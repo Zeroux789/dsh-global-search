@@ -36,7 +36,7 @@ A plugin row is split by *what matched*: its identity and docs belong to Resourc
 
 - **Five groups**: All / Sessions / Files / Resources / Config, each with a hit count
 - **Filters** (Sessions and files only): workspace, time (presets or a calendar range), archived, hit location, file type
-- **Browse occurrences** with speaker, timestamp and nearby text. Select an occurrence to jump to its highlight. Chat and tool counts are separate.
+- **Browse occurrences** with speaker, timestamp and nearby text. Select a chat excerpt to jump to the highlighted occurrence. Tool records have a separate count and a read-only preview with selectable text.
 - **Resources are actionable**: a workspace switches to it, a scheduled task opens the task panel, a plugin opens its page
 - **Bilingual**: UI copy follows the DSH language setting (中文 / English)
 - **No model calls**: local substring matching, latency varies with workspace size

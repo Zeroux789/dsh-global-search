@@ -49,7 +49,9 @@ This happens in the background right after the plugin loads (about 1–2 s) and 
 
 ### Opening a session
 
-Open a result to see 40 numbered excerpts per page. Select a page or click an excerpt to jump to that exact occurrence. Archived sessions require a separate Restore and jump action.
+Open a result to see 40 numbered excerpts per page. Select a page or click a chat excerpt to jump to that exact occurrence. Archived sessions require a separate Restore and jump action.
+
+Tools & other shows read-only excerpts with the record type, time and highlighted text. Select text to copy it. Viewing a preview leaves the conversation closed and preserves its archive status. Related sessions in file details prefer chat matches. A tool-only reference opens a preview, with Back returning to file details.
 
 ### Resources
 
@@ -76,7 +78,7 @@ Above the results: the group segments (**All / Sessions / Files / Resources / Co
 | Archived: (all / active / archived) | Three states | Filters by the workspace-scoped archive set; shown on the All and Sessions tabs |
 | More filters | Hit location (any / mine / assistant / tool), file type (any / code / docs / config) | Event type and file extension buckets |
 
-Button labels always read `Label: value`, e.g. `Workspace: All`, `Time: Today`, `Time: Nov 20 – Nov 25`. Picking a range takes **two clicks** (start, then end); while only the start is set, hovering previews the span. The range fill never overrides the text colour, so the day numbers stay legible in both themes.
+Button labels always read `Label: value`, e.g. `Workspace: All`, `Time: Today`, `Time: Nov 20 – Nov 25`. Picking a range takes **two clicks** (start, then end); while only the start is set, hovering previews the span. The start and end dates use white text on blue. A lighter tint marks the days in between.
 
 Filters only narrow Sessions and files, therefore the filter row is hidden entirely on the Resources and Config tabs, and on All a single active filter leaves only the Sessions and files cards. On the Sessions tab the results are split into one card per workspace.
 
@@ -92,7 +94,7 @@ Filters only narrow Sessions and files, therefore the filter row is hidden entir
 
 Counts represent non-overlapping occurrences in message text. Repeats count separately. Titles are excluded. The find bar keeps the selected ordinal and filters from the context page.
 
-- The bar appears only in the matching main chat view. Opening a tool hit targets tool and context records. The magnifier searches user and assistant text in the current conversation.
+- The bar appears only in the matching main chat view. The magnifier searches user and assistant text in the current conversation.
 - Press Enter or click the magnifier again to search. Escape cancels editing. The arrows scroll smoothly unless reduced motion is enabled.
 - The arrows cycle in chronological order. Missing history loads through `ISession.loadThrough(seq)`. The plugin highlights the matching message or shows an excerpt if it cannot locate rendered text.
 - Title-only hits open without the bar. For nonconsecutive terms the bar follows the first term. Click the magnifier and press Enter to refresh the count after new messages arrive.
