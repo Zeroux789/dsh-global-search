@@ -413,6 +413,46 @@ test('tool previews show the highlighted context without opening or restoring a 
   }
 })
 
+test('file references count literal occurrences separately and use the same filename for navigation', async () => {
+  const name = 'Test notes.md'
+  const tool = (seq, args) => ({ seq, type: 'tool/call', data: { name: 'read', arguments: args } })
+  const events = [
+    tool(1, name),
+    user(2, 'test NOTES.md and src/Test notes.md'),
+    user(3, 'Test the draft in notes.md'),
+    user(4, name),
+    tool(5, 'Test notes.md '.repeat(2) + 'x'.repeat(1300)),
+  ].map(event => ({ ...event, time: event.seq * 100 }))
+  const sessionQuery = { readSession: async () => ({ events }) }
+  const idx = new SessionIndex({ sessionQuery })
+  idx.writeCache = async () => {}
+  await idx.buildOne({ header: { id: 'demo' } }, '1')
+  const [hit] = idx.sessionsMentioning(name)
+  assert.equal(hit.matches, 3)
+  assert.equal(hit.otherMatches, 3)
+  assert.equal(hit.partialOther, true)
+  assert.equal(hit.seq, 4)
+  const result = { ok: true, kind: 'file', file: { path: name }, sessions: [hit], relatedSessionTotal: 7 }
+  const detail = { item: { kind: 'file', name }, result }
+  const requests = []
+  const api = client({ fetch: async (url, opts) => {
+    requests.push(JSON.parse(opts.body))
+    return response({ ok: true, chat: [] })
+  } })
+  const ctx = { uiWorkspace: { openSession: id => assert.equal(id, 'demo') } }
+  const tree = nodes(api.DetailPane({ detail, ctx, t: api.COPY.zh }))
+  assert.ok(tree.some(node => node.children.includes('共 7 个 · 显示前 1 个')))
+  assert.ok(tree.some(node => node.children.includes('正文 3 处 · 工具等 ≥3 处')))
+  tree.find(node => node.props?.className === 'dgs-related-row').props.onClick()
+  const request = requests[0]
+  assert.equal(request.kind, 'session-find')
+  assert.equal(request.query, name)
+  assert.equal(request.filters.literal, true)
+  const found = await findSession(sessionQuery, 'demo', request.query, request.filters)
+  assert.deepEqual(found.chat.map(row => [row.seq, row.count]), [[2, 2], [4, 1]])
+  assert.equal((await collectMatches(sessionQuery, 'demo', name)).totals.chat, 4)
+})
+
 test('file references prefer chat, with a reversible preview for tool-only matches', async () => {
   const events = [
     user(1, 'chat.txt'),
@@ -427,19 +467,26 @@ test('file references prefer chat, with a reversible preview for tool-only match
   assert.equal(chat.seq, 1)
   const item = idx.sessionsMentioning('tool.txt')[0]
   assert.equal(item.previewOnly, true)
+  assert.equal(item.matches, 0)
+  assert.equal(item.otherMatches, 1)
   const requests = []
   const api = client({ fetch: async (url, opts) => {
     requests.push(JSON.parse(opts.body))
     return { ok: true, json: async () => ({ ok: true, scope: 'other', totals: { chat: 0, other: 1 } }) }
   } })
-  const parent = { item: { kind: 'file', name: 'tool.txt' } }
+  const parent = { item: { kind: 'file', name: 'tool.txt' }, result: {
+    ok: true, kind: 'file', file: { path: 'tool.txt' }, sessions: [{ ...item, archived: true }],
+  } }
   const payload = { sessions: [] }
   api.store.set({ detail: parent, query: 'txt', payload })
-  api.activateItem({ ...item, kind: 'session', archived: true, findText: parent.item.name }, {}, api.COPY.zh)
+  const tree = nodes(api.DetailPane({ detail: parent, ctx: {}, t: api.COPY.zh }))
+  assert.ok(tree.some(node => node.children.includes('工具等 1 处 · 仅预览')))
+  tree.find(node => node.props?.className === 'dgs-related-row').props.onClick()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(requests[0].query, 'tool.txt')
   assert.equal(requests[0].scope, 'other')
   assert.deepEqual(requests[0].filters.eventTypes, ['tool'])
+  assert.equal(requests[0].filters.literal, true)
   assert.equal(api.store.get().detail.result.scope, 'other')
   assert.equal(api.store.get().payload, payload)
   api.leaveDetail()
