@@ -77,6 +77,72 @@ function nodes(tree) {
   return [tree, ...tree.children.flatMap(nodes)]
 }
 
+test('index completion replaces results without clearing rows, counts or the keyboard selection', async () => {
+  const session = id => ({ kind: 'session', sessionId: id })
+  const first = { scope: 'all', filters: { sinceMs: 100 }, status: { phase: 'syncing' },
+    sessions: [session('a'), session('b')], totals: { sessions: 2 } }
+  const final = { status: { phase: 'ready' }, sessions: [...first.sessions, session('c')], totals: { sessions: 3 } }
+  let release
+  const delayed = new Promise(resolve => { release = resolve })
+  const requests = []
+  const api = client({ fetch: async (url, opts) => {
+    if (url.endsWith('/status')) return { ok: true, json: async () => ({ index: final.status }) }
+    requests.push(JSON.parse(opts.body))
+    await delayed
+    return { ok: true, json: async () => final }
+  } })
+  api.store.set({ surface: 'page', query: '词', payload: first, cursor: 1, index: first.status })
+  const states = []
+  api.store.subscribe(() => states.push(api.store.get()))
+  const refresh = api.refreshIndex(0)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(api.store.get().payload, first)
+  assert.equal(api.store.get().pending, false)
+  assert.deepEqual(requests[0].filters, first.filters)
+  release()
+  await refresh
+  assert.equal(api.store.get().payload, final)
+  assert.equal(api.store.get().cursor, 1)
+  assert.ok(states.every(s => s.payload?.totals.sessions >= 2 && !s.pending))
+  assert.equal(api.store.get().history.length, 0)
+})
+
+test('an older background query cannot overwrite a new keyword or clear its results', async () => {
+  let release
+  const delayed = new Promise(resolve => { release = resolve })
+  const api = client({ fetch: async (url, opts) => {
+    const { query } = JSON.parse(opts.body)
+    if (query === 'old') await delayed
+    return { ok: true, json: async () => ({ snapshot: query, sessions: [], status: { phase: 'ready' } }) }
+  } })
+  api.store.set({ query: 'old', payload: { scope: 'all', snapshot: 'first' } })
+  const stale = api.runSearch('old', { refresh: true })
+  api.store.set({ query: 'new' })
+  await api.runSearch('new')
+  release()
+  await stale
+  assert.equal(api.store.get().payload.snapshot, 'new')
+})
+
+test('Back stays immediately below the input, ahead of any wrapping filters or scrolling content', () => {
+  const api = client({}, {
+    useRef: current => ({ current }), useMemo: fn => fn(), useCallback: fn => fn,
+    useLayoutEffect() {}, useEffect() {},
+  })
+  for (const tab of ['all', 'sessions', 'files', 'resources', 'settings']) {
+    for (const detail of [undefined, { item: { title: '长标题'.repeat(90) } }, { item: {}, parent: { item: {} } }]) {
+      const state = { ...api.store.get(), query: '关键词', tab, detail }
+      const page = api.SearchChrome({ state, ctx: {}, t: api.COPY.zh })
+      const children = page.children.filter(Boolean)
+      const input = children.findIndex(node => node.props?.className === 'dgs-search')
+      const nav = children[input + 1]
+      assert.equal(nav.props.className, 'dgs-page-nav')
+      assert.equal(nav.children[0].props.className, 'dgs-link dgs-return')
+      assert.ok(children.findIndex(node => node.props?.className === 'dgs-body') > input + 1)
+    }
+  }
+})
+
 test('Back and Escape leave details first, then clear the query without leaving search', () => {
   let escape
   const document = { body: {}, addEventListener(key, handler) { if (key === 'keydown') escape = handler } }
@@ -343,7 +409,7 @@ function client(extra = {}, hooks = {}) {
     AbortController, setTimeout, clearTimeout, ...extra,
   }
   runInNewContext(source.replace('    // ---------- rendering ----------',
-    `    return { ensureLoaded, targetsFor, rangesIn, startFind, stepFind, stopFind,
+    `    return { ensureLoaded, targetsFor, rangesIn, startFind, stepFind, stopFind, refreshIndex, runSearch, verifyLanding,
         searchCurrentSession, centerMatch, mainFlow, store, activateItem, leaveDetail, SearchChrome, MatchList, DetailPane, COPY,
         mount: id => { mountedSession = id } }`), mock)
   return api
@@ -632,6 +698,68 @@ test('navigation wraps by occurrence and ignores a superseded history load', asy
   api.stopFind()
   await new Promise(resolve => setImmediate(resolve))
   assert.equal(state().active, false)
+})
+
+test('after history prepends, only a settled and displaced match is recentered once', () => {
+  const callbacks = new Map()
+  const listeners = new Map()
+  const scrolls = []
+  const root = { closest: () => null, getClientRects: () => [{}] }
+  const api = client({
+    setTimeout(fn) { callbacks.set(fn, fn); return fn },
+    clearTimeout(fn) { callbacks.delete(fn) },
+    document: {
+      querySelectorAll: () => [root],
+      addEventListener(type, fn) { listeners.set(type, fn) },
+      removeEventListener(type) { listeners.delete(type) },
+    },
+  })
+  const tick = () => {
+    const fn = callbacks.values().next().value
+    if (fn) { callbacks.delete(fn); fn() }
+  }
+  const scroller = {
+    isConnected: true, scrollHeight: 2400, clientHeight: 600, scrollTop: 0,
+    getBoundingClientRect: () => ({ top: 0 }),
+    scrollTo({ top }) { scrolls.push(top); this.scrollTop = top },
+  }
+  const range = {
+    startContainer: { isConnected: true }, getClientRects: () => [{}],
+    getBoundingClientRect: () => ({ top: 1090 - scroller.scrollTop, height: 20 }),
+  }
+  api.mount('demo')
+  const start = () => {
+    const f = { id: 'demo', controller: new AbortController() }
+    api.verifyLanding(f, scroller, range, () => true)
+    return f
+  }
+  start()
+  for (const top of [150, 490, 800, 800]) {
+    scroller.scrollTop = top
+    tick()
+  }
+  assert.deepEqual(scrolls, [])
+  scroller.scrollTop = 90 // host restores the old anchor after a successful jump
+  tick()
+  tick()
+  assert.deepEqual(scrolls, [800])
+  assert.equal(callbacks.size, 0)
+  assert.equal(listeners.size, 0)
+  start()
+  for (let i = 0; i < 10; i++) tick()
+  assert.equal(callbacks.size, 0)
+  assert.equal(listeners.size, 0)
+  for (const action of ['wheel', 'touchstart', 'pointerdown', 'keydown', 'next']) {
+    const f = start()
+    scroller.scrollTop = 100
+    tick()
+    if (action === 'next') f.controller.abort()
+    else listeners.get(action)()
+    tick()
+    assert.equal(callbacks.size, 0)
+    assert.equal(listeners.size, 0)
+  }
+  assert.deepEqual(scrolls, [800])
 })
 
 test('scrolls once to the match inside a long message and respects reduced motion', () => {
