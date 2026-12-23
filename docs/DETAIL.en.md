@@ -71,7 +71,7 @@ The resource catalog is built once at startup and **expires every 30 seconds**: 
 
 ### Filters
 
-Above the results: the group segments (**All / Sessions / Files / Resources / Config**, with counts). Below them:
+Above the results: the group segments (**All / Sessions / Files / Resources / Config**, with counts). Below the search field, aligned to the right: the filter row.
 
 | Control | Options | Effect |
 |---|---|---|

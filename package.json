@@ -1,8 +1,8 @@
 {
   "name": "dsh-global-search",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "type": "module",
-  "description": "Global search for DeepSeek Harness — sessions (CJK-aware), workspace files, resources, and config items. 全局搜索：会话 / 文件 / 资源 / 配置项。",
+  "description": "Global search for DeepSeek Harness — full-session CJK-aware search with per-occurrence navigation, workspace files, resources and settings. 全局搜索：逐处定位会话、文件、资源与配置，中文查询可用，零模型调用。",
   "keywords": [
     "dsh",
     "dsh-plugin",
