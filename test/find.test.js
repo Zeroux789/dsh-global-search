@@ -270,6 +270,43 @@ test('file references prefer chat, with a reversible preview for tool-only match
   assert.equal(api.store.get().detail, parent)
 })
 
+test('model replacements never hide original chat or supply extra navigation targets', async () => {
+  const assistant = seq => ({ seq, type: 'assistant/message', data: { message: { content: [text('原文')] } } })
+  const replace = (startSeq, endSeq) => ({ op: 'replace', startSeq, endSeq })
+  const events = [
+    { ...user(1, '原文'), surfaceOp: 'append' },
+    { ...assistant(2), surfaceOp: 'append' },
+    { ...user(3, '原文摘要'), surfaceOp: replace(1, 2) },
+    { ...assistant(4), surfaceOp: replace(3, 3) },
+    { ...user(5, '原文'), surfaceOp: 'append' },
+  ]
+  let classifications = 0
+  const api = {
+    readSession: async () => ({ events }),
+    readEvent: async ({ seq }) => ({ target: events[seq - 1] }),
+    listEvents: async () => {
+      classifications++
+      return events.map(({ seq }) => ({ seq, surface: seq < 4 ? 'shadowed' : 'current' }))
+    },
+  }
+  const idx = new SessionIndex({ sessionQuery: api })
+  idx.writeCache = async () => {}
+  await idx.buildOne({ header: { id: 'demo' } }, '1')
+  const card = idx.search('原文').sessions[0]
+  assert.equal(card.matches, 3)
+  assert.equal(card.seq, 5)
+  assert.equal(idx.search('原文摘要').total, 0)
+  assert.deepEqual(idx.sessions.get('demo').docs.map(doc => doc.surface), ['shadowed', 'shadowed', 'current'])
+  const snapshot = await collectMatches(api, 'demo', '原文')
+  assert.deepEqual(matchPage(snapshot).items.map(hit => hit.seq), [1, 2, 5])
+  assert.deepEqual((await findSession(api, 'demo', '原文')).chat.map(hit => hit.seq), [1, 2, 5])
+  assert.equal(await findExcerpt(api, 'demo', '原文', 4, 0), null)
+  assert.equal(classifications, 1)
+  api.listEvents = async () => { throw new Error('offline') }
+  await idx.buildOne({ header: { id: 'demo' } }, '2')
+  assert.equal(idx.search('原文').sessions[0].matches, 3)
+})
+
 test('count occurrences beyond both global caps, omitting reasoning and duplicate tool arguments', async () => {
   const events = [
     user(1, 'a'.repeat(4100) + '鲸鱼 鲸鱼'),
@@ -282,8 +319,11 @@ test('count occurrences beyond both global caps, omitting reasoning and duplicat
   ]
   const api = { readSession: async () => ({ events }), readEvent: async () => ({ target: events.at(-1) }) }
   const result = await findSession(api, 'demo', '鲸鱼')
-  assert.deepEqual(result.chat, [{ seq: 1, count: 2 }, { seq: 2, count: 1 }, { seq: 4004, count: 100 }])
-  assert.deepEqual(result.other, [{ seq: 3, count: 1 }])
+  assert.deepEqual(result.chat, [
+    { seq: 1, count: 2, needle: '鲸鱼' }, { seq: 2, count: 1, needle: '鲸鱼' },
+    { seq: 4004, count: 100, needle: '鲸鱼' },
+  ])
+  assert.deepEqual(result.other, [{ seq: 3, count: 1, needle: '鲸鱼' }])
   const last = await findExcerpt(api, 'demo', '鲸鱼', 4004, 99)
   assert.equal(last.text.slice(...last.ranges[0]), '鲸鱼')
   assert.equal(await findExcerpt(api, 'demo', '鲸鱼', 4004, 100), null)
@@ -352,6 +392,98 @@ test('settled assistant uses the final seq and the query can span inline Markdow
   assert.deepEqual(ranges[0].to, [1, 1])
 })
 
+test('mixed phrase and AND matches keep the query, highlights, filters and current occurrence on refresh', async () => {
+  const query = 'foo bar'
+  const messages = ['foo x bar foo', 'bar plus foo', 'foo bar and foo', 'foo', 'foo bar']
+  const events = messages.map((value, i) => ({ ...user(i + 1, value), time: i === 4 ? 1 : 100 }))
+  const sessionQuery = {
+    readSession: async () => ({ events }),
+    readEvent: async ({ seq }) => ({ target: events[seq - 1] }),
+  }
+  const filters = { sinceMs: 50, eventTypes: ['user'] }
+  const idx = new SessionIndex({ sessionQuery })
+  idx.writeCache = async () => {}
+  await idx.buildOne({ header: { id: 'demo' } }, '1')
+  const item = idx.search(query, { filters }).sessions[0]
+  assert.equal(item.matches, 4)
+  const snapshot = await collectMatches(sessionQuery, 'demo', query, filters)
+  assert.equal(snapshot.totals.chat, 4)
+  const snippet = await findExcerpt(sessionQuery, 'demo', query, 1, 1)
+  assert.deepEqual(snippet.ranges, [[10, 13]])
+  assert.equal(await findExcerpt(sessionQuery, 'demo', query, 4, 0), null)
+
+  const highlights = new Map()
+  const elements = messages.map((value, i) => ({
+    dataset: { chatNodeKey: String(i + 1) }, value,
+    closest(selector) { return selector === '[data-chat-node-key]' ? this : null },
+    scrollIntoView() {},
+  }))
+  const flow = { closest: () => null, getClientRects: () => [{}], querySelectorAll: () => elements }
+  const chat = { nodes: events.map(({ seq }) => ({ key: String(seq), anchorSeq: seq })) }
+  const binding = { session: { getSnapshot: () => ({ openState: 'open', hasMore: false }) } }
+  const ctx = {
+    uiWorkspace: { openSession() {} },
+    sessions: { binding: () => binding },
+    uiConversation: { binding: () => ({ target: () => ({ getSnapshot: () => chat }) }) },
+  }
+  const requests = []
+  const api = client({
+    fetch: async (url, opts) => {
+      const body = JSON.parse(opts.body)
+      requests.push(body)
+      const positions = await findSession(sessionQuery, 'demo', body.query, body.filters)
+      const result = body.kind === 'session-matches'
+        ? { ...matchPage(snapshot), positions: positions.chat, page: 0, pages: 1 } : positions
+      return { ok: true, json: async () => ({ ok: true, ...result }) }
+    },
+    CSS: { highlights }, Highlight: class extends Set { constructor(...items) { super(items) } },
+    NodeFilter: { SHOW_TEXT: 4 }, setTimeout: fn => setImmediate(fn),
+    document: {
+      querySelectorAll: () => [flow],
+      createTreeWalker(element) {
+        const parts = [{ nodeValue: element.value, parentElement: element, isConnected: true }]
+        return { nextNode: () => parts.shift() }
+      },
+      createRange: () => ({
+        setStart(node, from) { this.startContainer = node; this.from = from },
+        setEnd(node, to) { this.value = node.nodeValue.slice(this.from, to) },
+        getBoundingClientRect: () => ({}), getClientRects: () => [{}],
+      }),
+    },
+  })
+  const flush = async () => { for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve)) }
+  const state = () => api.store.get().find
+  const check = (index, total) => {
+    assert.deepEqual([state().query, state().index, state().total], [query, index, total])
+    assert.deepEqual([...highlights.get('dgs-find')].map(range => range.value).sort(),
+      ['foo', 'foo', 'foo', 'foo bar'])
+  }
+  api.mount('demo')
+  api.store.set({ query, payload: { sessions: [item], filters } })
+  api.activateItem(item, ctx, api.COPY.zh)
+  await flush()
+  const list = api.MatchList({ detail: api.store.get().detail, t: api.COPY.zh, ctx })
+  nodes(list).filter(node => node.props?.className === 'dgs-match-row')[1].props.onClick()
+  await flush()
+  check(2, 4)
+  assert.equal(api.searchCurrentSession('demo', state().query), true)
+  await flush()
+  check(2, 4)
+  api.stepFind(2)
+  await flush()
+  check(4, 4)
+  events.push({ ...user(6, 'bar then foo'), time: 110 })
+  api.searchCurrentSession('demo', 'foo   bar')
+  await flush()
+  check(4, 5)
+  assert.deepEqual(requests.at(-1).filters, filters)
+  api.searchCurrentSession('demo', 'foo')
+  await flush()
+  assert.equal(requests.at(-1).filters, undefined)
+  assert.deepEqual([state().query, state().index, state().total], ['foo', 1, 8])
+  api.stopFind()
+})
+
 test('a late history page highlights the exact occurrence inside the selected message', async () => {
   const highlights = new Map()
   const jumps = []
@@ -405,6 +537,64 @@ test('a late history page highlights the exact occurrence inside the selected me
   assert.deepEqual(jumps, [4, 'smooth', 'smooth'])
   api.stopFind()
   assert.equal(highlights.size, 0)
+})
+
+test('a folded target goes straight to the matching excerpt without polling the DOM', async () => {
+  let probes = 0
+  const element = { dataset: { chatNodeKey: 'answer' }, closest: selector => selector.includes('data-turn-process-hidden') ? {} : null }
+  const root = { closest: () => null, getClientRects: () => [{}], querySelectorAll: () => { probes++; return [element] } }
+  const api = client({
+    setTimeout: fn => setImmediate(fn), clearTimeout: clearImmediate,
+    document: { querySelectorAll: () => [root] },
+    fetch: async (url, opts) => {
+      const { query, seq, occurrence } = JSON.parse(opts.body)
+      return { ok: true, json: async () => ({ ok: true, excerpt: { query, seq, occurrence } }) }
+    },
+  })
+  const binding = { session: { getSnapshot: () => ({ openState: 'open', hasMore: false }) } }
+  const ctx = {
+    sessions: { binding: () => binding },
+    uiConversation: { binding: () => ({ target: () => ({
+      getSnapshot: () => ({ nodes: [{ key: 'answer', anchorSeq: 5 }] }),
+    }) }) },
+  }
+  api.mount('demo')
+  await api.startFind(ctx, { sessionId: 'demo', seq: 5, occurrence: 1,
+    positions: [{ seq: 5, count: 2, needle: 'foo' }] }, 'foo bar')
+  for (let i = 0; i < 12; i++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(probes, 1)
+  assert.deepEqual(api.store.get().find.excerpt, { query: 'foo bar', seq: 5, occurrence: 1 })
+  api.stopFind()
+})
+
+test('binding and a stalled history load share a deadline and late completion cannot scroll', async () => {
+  let now = 0
+  let finish
+  const stuck = new Promise(resolve => { finish = resolve })
+  const binding = {
+    eventSource: { getSnapshot: () => ({ entries: [{ event: { seq: 100 } }] }) },
+    session: { getSnapshot: () => ({ openState: 'open', hasMore: true }), loadThrough: () => stuck },
+  }
+  let lateReads = 0
+  const ctx = {
+    sessions: { binding: () => now < 1200 ? undefined : binding },
+    uiConversation: { binding: () => { lateReads++ } },
+  }
+  const api = client({
+    Date: { now: () => now },
+    setTimeout: (fn, ms) => setImmediate(() => { now += ms; fn() }),
+    clearTimeout: clearImmediate,
+    fetch: async () => ({ ok: true, json: async () => ({ ok: true, excerpt: { text: '目标' } }) }),
+  })
+  api.mount('demo')
+  await api.startFind(ctx, { sessionId: 'demo', seq: 1, positions: [{ seq: 1, count: 1 }] }, '目标')
+  for (let i = 0; i < 100 && !api.store.get().find.excerpt; i++) await new Promise(resolve => setImmediate(resolve))
+  assert.equal(now, 4500)
+  assert.equal(api.store.get().find.excerpt.text, '目标')
+  finish()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(lateReads, 0)
+  api.stopFind()
 })
 
 test('navigation wraps by occurrence and ignores a superseded history load', async () => {

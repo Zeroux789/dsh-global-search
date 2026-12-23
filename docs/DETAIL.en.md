@@ -99,7 +99,9 @@ Counts represent non-overlapping occurrences in message text. Repeats count sepa
 - The bar appears only in the matching main chat view. The magnifier searches user and assistant text in the current conversation.
 - Press Enter or click the magnifier again to search. Escape cancels editing. The arrows scroll smoothly unless reduced motion is enabled.
 - The arrows cycle in chronological order. Missing history loads through `ISession.loadThrough(seq)`. The plugin highlights the matching message or shows an excerpt if it cannot locate rendered text.
-- Title-only hits open without the bar. For nonconsecutive terms the bar follows the first term. Click the magnifier and press Enter to refresh the count after new messages arrive.
+- Title-only hits open without the bar. The bar keeps the full query. Each message counts and highlights the full phrase when present. Otherwise, a message must contain all terms and the first term determines the matches.
+- Click the magnifier and press Enter without editing the query to refresh with the same filters and keep the selected occurrence when possible. A new query searches all chat messages in the session.
+- Original messages remain searchable after compaction. Model-only replacement copies are excluded. Folded targets fall back to excerpts immediately. Navigation allows about 4.5 seconds for binding, history and rendering, plus up to 1.5 seconds for the excerpt.
 - The context page reads a fresh session snapshot. Short messages include nearby text within the selected filters.
 
 ## Index and cache
@@ -110,7 +112,7 @@ The index is derived data: deleting the cache directory is safe and regenerates 
 
 ## Known limitations
 
-- Index v4 caches full user and assistant text locally. Other records are limited to 4,000 per session and tool results to 900 characters in global search. The detail page counts complete records.
+- Index v5 caches full user and assistant text locally. Other records are limited to 4,000 per session and tool results to 900 characters in global search. The detail page counts complete records.
 - File content search has a 1.6 s soft deadline and a depth cap; very large trees may be truncated (the panel says so).
 - A config hit shows its detail inside the page; it does not navigate the Settings page for you.
 - The HTTP routes accept loopback callers only and require the plugin's own marker header.

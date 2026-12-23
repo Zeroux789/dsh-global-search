@@ -103,7 +103,7 @@ lib/client.js          Client: search page, filters, detail pane, find bar
 
 ## Known limitations
 
-- Index v4 caches full user and assistant text locally. Other records are limited to 4,000 per session and tool results to 900 characters in global search. The detail page counts complete records.
+- Index v5 caches full user and assistant text locally. Other records are limited to 4,000 per session and tool results to 900 characters in global search. The detail page counts complete records.
 - File search has a 1.6 s soft deadline and a directory depth cap; very large trees may be truncated (the UI says so).
 - File search only covers **registered workspaces** — not the whole disk, and not the harness' own data directory.
 - A config hit shows its detail inside the page; it does not navigate the Settings page for you, because the Client exposes no settings navigation API.
