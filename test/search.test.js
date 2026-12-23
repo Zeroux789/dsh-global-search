@@ -1,11 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, writeFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, readdir, rm, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { Catalog } from '../lib/catalog.js'
 import { SessionIndex } from '../lib/session-index.js'
+import { collectMatches, findSession } from '../lib/session-find.js'
 import { readPreview, searchFiles } from '../lib/file-search.js'
 import { buildSnippet, parseQuery, scoreText } from '../lib/text.js'
 import { apply } from '../lib/index.js'
@@ -74,6 +75,73 @@ test('rename with unchanged message revision, including beyond the first batch',
   assert.equal(idx.search('旧标题').total, 0)
 })
 
+test('raw recovery keeps tool arguments out of chat and retries without caching degraded data', async t => {
+  const cacheDir = await temp(t)
+  const header = { id: 'demo' }
+  const events = [
+    { type: 'assistant/message', data: { message: { content: [
+      { type: 'text', text: 'reply' }, { type: 'tool-call', name: 'read', arguments: 'needle' },
+    ] } } },
+    { type: 'tool/call', data: { name: 'read', arguments: 'needle' } },
+    { type: 'user/message', data: { source: { kind: 'notice' }, content: 'needle' } },
+    { type: 'user/message', surfaceOp: { op: 'replace' }, data: { content: 'needle' } },
+    { type: 'user/message', data: { content: 'needle' } },
+  ].map((event, seq) => ({ ...event, seq }))
+  const records = events.map(({ type, seq }) => ({ type, seq, surface: 'current' }))
+  let recover = true
+  let reads = 0
+  const sessionQuery = {
+    listSessions: () => [{ header }],
+    readSession() {
+      if (recover) throw new Error('replay failed')
+      return { events }
+    },
+    listEvents: () => records,
+    readEvent({ seq }) {
+      reads++
+      return { target: events[seq], events: events.slice(seq, seq + 3) }
+    },
+    readTitleSnapshots: () => [{ sessionId: 'demo', status: 'fulfilled', value: { title: { title: 'renamed' } } }],
+  }
+  const idx = new SessionIndex({ sessionQuery, cacheDir, sessionPersistence: { list: () => [{ header, revision: 1 }] } })
+  await idx.sync()
+  assert.equal(reads, 2)
+  const hit = idx.search('needle').sessions[0]
+  assert.equal(hit.matches, 1)
+  assert.equal(hit.otherMatches, 2)
+  assert.deepEqual(await readdir(cacheDir), [])
+  const recovered = await findSession(sessionQuery, 'demo', 'needle')
+  assert.deepEqual(recovered.chat.map(row => row.seq), [4])
+  const semantic = { ...sessionQuery, listEvents: undefined,
+    filterEvents: () => records.map(record => ({ ...record, text: 'needle' })) }
+  assert.deepEqual((await collectMatches(semantic, 'demo', 'needle')).totals, { chat: 1, other: 2 })
+  const original = idx.sessions.get('demo')
+  const read = sessionQuery.readEvent
+  sessionQuery.readEvent = req => {
+    if (req.seq >= 3) throw new Error('window failed')
+    return read(req)
+  }
+  await idx.sync()
+  assert.equal(idx.sessions.get('demo'), original)
+  assert.deepEqual(await readdir(cacheDir), [])
+  recover = false
+  await idx.sync()
+  assert.deepEqual(await readdir(cacheDir), ['demo.json'])
+  assert.deepEqual(await findSession(sessionQuery, 'demo', 'needle'), recovered)
+})
+
+test('only unclassified v5 cache entries need rebuilding', async t => {
+  const cacheDir = await temp(t)
+  for (const [id, chat] of [['valid', true], ['tool', false], ['stale', null]]) {
+    await writeFile(join(cacheDir, id + '.json'), JSON.stringify({
+      v: 5, id, header: { id }, docs: [[1, 'assistant/message', 0, 'current', 'needle', chat]],
+    }))
+  }
+  const idx = new SessionIndex({ cacheDir })
+  await idx.loadCache()
+  assert.deepEqual([...idx.sessions.keys()].sort(), ['tool', 'valid'])
+})
+
 test('UI settings survive filtering, secrets never enter config search or detail', async () => {
   const cat = new Catalog({ configEditor: { configuration: () => [{
     name: 'theme-demo', id: 'demo', override: {
@@ -119,10 +187,10 @@ test('host serves every match once across pages and expires old result sets', as
   await apply({
     webServer: { register(route) { routes.set(route.path.split('/').pop(), route.handler); return () => {} } },
     effect: fn => t.after(fn()),
-    sessionQuery: { listSessions: () => records, filterEvents: () => [
-      { text: '分页测试'.repeat(43), type: 'user/message', seq: 1 },
-      { text: '分页工具', type: 'tool/result', seq: 2 },
-    ] },
+    sessionQuery: { listSessions: () => records, readSession: () => ({ events: [
+      { data: { content: '分页测试'.repeat(43) }, type: 'user/message', seq: 1 },
+      { data: { message: { content: '分页工具' } }, type: 'tool/result', seq: 2 },
+    ] }) },
     workspaceRegistry: { list: () => [{ id: 'demo', title: 'Demo', path: dir }] },
   })
   async function call(path, body) {
@@ -170,4 +238,10 @@ test('host serves every match once across pages and expires old result sets', as
   assert.equal(new Set(all.map(item => item.sessionId)).size, 95)
   await call('query', { query: '其他', kinds: ['sessions'] })
   assert.ok((await call('query', next)).expired)
+  const resume = { query: '分页', kinds: ['sessions'], visible: { sessions: 52 } }
+  assert.equal((await call('query', resume)).sessions.length, 52)
+  const resumed = await call('query', { ...resume, more: 'sessions' })
+  assert.deepEqual(resumed.sessions, all.slice(0, 92))
+  const tail = await call('query', { ...next, snapshot: resumed.snapshot, offset: 92 })
+  assert.deepEqual(tail.rows, all.slice(92))
 })

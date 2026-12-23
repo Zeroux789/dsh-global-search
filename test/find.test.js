@@ -81,7 +81,7 @@ test('index completion replaces results without clearing rows, counts or the key
   const session = id => ({ kind: 'session', sessionId: id })
   const first = { scope: 'all', filters: { sinceMs: 100 }, status: { phase: 'syncing' },
     sessions: [session('a'), session('b')], totals: { sessions: 2 } }
-  const final = { status: { phase: 'ready' }, sessions: [...first.sessions, session('c')], totals: { sessions: 3 } }
+  const final = { status: { phase: 'ready' }, sessions: [session('c'), ...first.sessions], totals: { sessions: 3 } }
   let release
   const delayed = new Promise(resolve => { release = resolve })
   const requests = []
@@ -102,9 +102,114 @@ test('index completion replaces results without clearing rows, counts or the key
   release()
   await refresh
   assert.equal(api.store.get().payload, final)
-  assert.equal(api.store.get().cursor, 1)
+  assert.equal(api.store.get().cursor, 2)
   assert.ok(states.every(s => s.payload?.totals.sessions >= 2 && !s.pending))
   assert.equal(api.store.get().history.length, 0)
+})
+
+const sessionRows = n => Array.from({ length: n }, (_, i) => ({ kind: 'session', sessionId: String(i) }))
+const readyIndex = { phase: 'ready' }
+const response = data => ({ ok: true, json: async () => data })
+const partial = () => ({ scope: 'all', snapshot: 'old', status: { phase: 'syncing' },
+  sessions: sessionRows(12), totals: { sessions: 100 }, filters: { archived: 'no' } })
+
+test('index completion is remembered until Back or returning to the sessions tab', async () => {
+  for (const detail of [true, false]) {
+    let queries = 0
+    const api = client({ fetch: async url => {
+      if (url.endsWith('/status')) return response({ index: readyIndex })
+      queries++
+      return response({ sessions: sessionRows(12), status: readyIndex, totals: { sessions: 150 } })
+    } })
+    api.store.set({ surface: 'page', tab: detail ? 'all' : 'files', query: 'demo', payload: partial(),
+      detail: detail ? { item: {}, parent: { item: {} } } : undefined })
+    await api.refreshIndex(0)
+    if (detail) api.leaveDetail()
+    assert.equal(queries, 0)
+    if (detail) api.leaveDetail()
+    else api.switchTab('sessions')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(queries, 1)
+    assert.equal(api.store.get().payload.totals.sessions, 150)
+  }
+})
+
+test('paging and index completion work in either order without losing a page', async () => {
+  for (const pagingFirst of [true, false]) {
+    let release
+    const wait = new Promise(resolve => { release = resolve })
+    const requests = []
+    const api = client({ fetch: async (url, opts) => {
+      if (url.endsWith('/status')) return response({ index: readyIndex })
+      const body = JSON.parse(opts.body)
+      requests.push(body)
+      await wait
+      return response(body.snapshot ? { rows: sessionRows(52).slice(12) }
+        : { snapshot: 'ready', status: readyIndex, totals: { sessions: 105 }, sessions: sessionRows(body.visible.sessions) })
+    } })
+    api.store.set({ surface: 'page', tab: 'sessions', query: 'demo', payload: partial() })
+    const first = pagingFirst ? api.loadMore('sessions') : api.refreshIndex(0)
+    await new Promise(resolve => setImmediate(resolve))
+    const second = pagingFirst ? api.refreshIndex(0) : api.loadMore('sessions')
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(requests.length, 1)
+    release()
+    await Promise.all([first, second])
+    assert.equal(requests.length, 2)
+    assert.equal(requests.find(r => r.snapshot).snapshot, pagingFirst ? 'old' : 'ready')
+    const state = api.store.get()
+    assert.equal(state.payload.sessions.length, 52)
+    assert.equal(state.payload.totals.sessions, 105)
+    assert.equal(state.paging, false)
+  }
+})
+
+test('an expired page refreshes the same filtered scope and keeps existing rows visible', async () => {
+  const requests = []
+  const api = client({ fetch: async (url, opts) => {
+    const body = JSON.parse(opts.body)
+    requests.push(body)
+    if (body.snapshot) return response({ expired: true })
+    return response({ sessions: sessionRows(92), status: readyIndex, snapshot: 'new' })
+  } })
+  const payload = { ...partial(), sessions: sessionRows(52), files: Array(12), status: readyIndex }
+  api.store.set({ query: 'demo', tab: 'sessions', cursor: 37, payload })
+  const lengths = []
+  api.store.subscribe(() => lengths.push(api.store.get().payload?.sessions.length))
+  await api.loadMore('sessions')
+  assert.equal(requests[0].offset, 52)
+  assert.equal(requests[1].more, 'sessions')
+  assert.equal(requests[1].kinds, undefined)
+  assert.deepEqual(requests[1].filters, payload.filters)
+  assert.equal(requests[1].visible.sessions, 52)
+  assert.equal(requests[1].visible.files, 12)
+  assert.ok(lengths.every(n => n >= 52))
+  assert.equal(api.store.get().payload.sessions.length, 92)
+  assert.equal(api.store.get().cursor, 37)
+  assert.equal(api.store.get().paging, false)
+})
+
+test('selection follows file paths and resource IDs or clears if the selected result disappears', () => {
+  const api = client()
+  const file = path => ({ kind: 'file', path })
+  const resource = id => ({ kind: 'resource', id })
+  const payload = { files: [file('a'), file('b')], resources: [resource('a')] }
+  const next = { files: [file('b'), file('c')], resources: [resource('b'), resource('a')] }
+  const state = { ...api.store.get(), payload }
+  assert.equal(api.restoredCursor({ ...state, cursor: 1 }, next), 0)
+  assert.equal(api.restoredCursor({ ...state, cursor: 2 }, next), 3)
+  assert.equal(api.restoredCursor({ ...state, cursor: 0 }, next), -1)
+})
+
+test('today and a single calendar day use the same local midnight boundaries', () => {
+  const now = new Date(2026, 11, 22, 10).getTime()
+  const api = client({ Date: class extends Date { static now() { return now } } })
+  const filters = api.store.get().filters
+  const today = api.hostFilters({ ...filters, time: 'today' })
+  assert.equal(today.sinceMs, new Date(2026, 11, 22).getTime())
+  assert.equal(today.untilMs, new Date(2026, 11, 23).getTime() - 1)
+  assert.deepEqual(today, api.hostFilters({ ...filters, from: now, to: now }))
+  assert.equal(api.hostFilters({ ...filters, time: 'week' }).sinceMs, now - 7 * 86400000)
 })
 
 test('an older background query cannot overwrite a new keyword or clear its results', async () => {
@@ -415,7 +520,8 @@ function client(extra = {}, hooks = {}) {
   }
   runInNewContext(source.replace('    // ---------- rendering ----------',
     `    return { ensureLoaded, targetsFor, rangesIn, startFind, stepFind, stopFind, refreshIndex, runSearch, verifyLanding,
-        searchCurrentSession, centerMatch, mainFlow, store, activateItem, leaveDetail, SearchChrome, MatchList, DetailPane, COPY,
+        loadMore, switchTab, hostFilters, restoredCursor, searchCurrentSession, centerMatch, mainFlow, store,
+        activateItem, leaveDetail, SearchChrome, MatchList, DetailPane, COPY,
         mount: id => { mountedSession = id } }`), mock)
   return api
 }
