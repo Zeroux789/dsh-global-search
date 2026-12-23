@@ -124,7 +124,7 @@ test('an older background query cannot overwrite a new keyword or clear its resu
   assert.equal(api.store.get().payload.snapshot, 'new')
 })
 
-test('Back stays immediately below the input, ahead of any wrapping filters or scrolling content', () => {
+test('Back and eligible filters share the bar directly below the input, above scrolling content', () => {
   const api = client({}, {
     useRef: current => ({ current }), useMemo: fn => fn(), useCallback: fn => fn,
     useLayoutEffect() {}, useEffect() {},
@@ -138,7 +138,12 @@ test('Back stays immediately below the input, ahead of any wrapping filters or s
       const nav = children[input + 1]
       assert.equal(nav.props.className, 'dgs-page-nav')
       assert.equal(nav.children[0].props.className, 'dgs-link dgs-return')
-      assert.ok(children.findIndex(node => node.props?.className === 'dgs-body') > input + 1)
+      const filters = nav.children.at(-1)
+      if (!detail && ['all', 'sessions', 'files'].includes(tab)) {
+        assert.equal(filters.tag.name, 'FilterRow')
+        assert.equal(filters.tag(filters.props).props.className, 'dgs-filters')
+      } else assert.equal(filters, null)
+      assert.equal(children[input + 2].props.className, 'dgs-body')
     }
   }
 })
